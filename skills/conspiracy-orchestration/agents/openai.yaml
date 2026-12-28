@@ -1,0 +1,3 @@
+interface:
+  display_name: "Conspiracy Orchestration"
+  short_description: "Route, dispatch, and supervise agents in Git worktrees"

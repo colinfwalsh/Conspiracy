@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Conspiracy
+Comment=Run coding agents across Git worktrees
+Comment[da]=Kør kodeagenter i Git-arbejdstræer
+Comment[ar]=شغّل وكلاء البرمجة في أشجار عمل Git
+Exec=conspiracy open %f
+Icon=conspiracy
+Terminal=false
+Categories=Development;
+StartupWMClass=conspiracy

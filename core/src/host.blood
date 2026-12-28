@@ -1,0 +1,59 @@
+namespace conspiracy
+
+priv struct Problem { message: str }
+
+priv struct Host {
+    exe: str
+    bin: str
+    support: str
+    state: str
+    data: str
+    socket: str
+}
+
+priv fn env(key: str, fallback: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty(key) ?? fallback.clone()
+}
+
+priv fn host() -> Host needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let exe = std.sys.Process.self_path()?
+    let bin = std.path.parent(exe) ?? "."
+    let home = env("HOME", "")
+    let data = std.path.join(env("XDG_DATA_HOME", "$home/.local/share"), "conspiracy")
+    let state = std.path.join(env("XDG_STATE_HOME", "$home/.local/state"), "conspiracy")
+    let support = if std.sys.Fs.exists("$bin/support/tmux.conf")? { "$bin/support" } else { "$bin/../lib/conspiracy" }
+    Host { exe, bin, support, state, data, socket: "conspiracy-${identity(state)}" }
+}
+
+priv fn identity(path: str) -> str {
+    std.text.fmt_hex_u64(std.hash.fnv1a(path), 16)
+}
+
+priv fn call(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { Problem } {
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    cmd.timeout_ns = 60000000000
+    std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { path, kind } => fail Problem { message: "Cannot run ${argv[0]} ($path, $kind)" }
+    }
+}
+
+priv fn ok(output: std.sys.Output) -> bool {
+    output.status is .Code { code: 0 }
+}
+
+priv fn run(argv: Vec<str>) -> str needs { std.sys.Process } fails { Problem } {
+    let result = call(argv)?
+    if !ok(result) {
+        let detail = result.stderr.trim()
+        fail Problem { message: "${argv[0]} (${result.status}) $detail" }
+    }
+    result.stdout
+}
+
+priv fn tmux(h: Host, args: Vec<str>) -> Vec<str> {
+    let cmd: Vec<str> = ["tmux", "-u", "-L", h.socket.clone(), "-f", "${h.support}/tmux.conf"]
+    for arg in args { cmd.push(arg.clone()) }
+    cmd
+}

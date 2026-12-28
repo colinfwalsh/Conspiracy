@@ -1,0 +1,49 @@
+namespace conspiracy
+
+@derive(std.Json)
+priv struct Assignment {
+    branch: str
+    task: str
+    agent: str = ""
+}
+
+// Validate the whole cohort, including local inference, before creating any
+// worktrees. Git writes are serialized. Workers run independently after launch.
+priv fn batch(h: Host, repo: str, file: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let json = std.sys.Fs.read_regular_bounded(file, 1048576)?.to_str() catch {
+        std.Malformed { .. } => fail Problem { message: "Expected UTF-8" }
+        _ => ?
+    }
+    let jobs = std.json.decode<Vec<Assignment>>(json) catch {
+        std.json.Bad { .. } => fail Problem { message: "Expected a JSON array of branch, task and optional agent records" }
+    }
+    if jobs.is_empty() || jobs.len() > 16 {
+        fail Problem { message: "Choose between 1 and 16 assignments per batch" }
+    }
+    let root = run(["git", "-C", repo.clone(), "rev-parse", "--show-toplevel"])?.trim()
+    let parent = identity(root)
+    let base = head(repo)?
+    let branches: Vec<str> = []
+    let plans: Vec<Route> = []
+    for job in jobs {
+        check_branch(job.branch)?
+        if job.task.trim().is_empty() { fail Problem { message: "Missing task for ${job.branch}" } }
+        for branch in branches {
+            if job.branch == branch || job.branch.starts_with("$branch/") || branch.starts_with("${job.branch}/") {
+                fail Problem { message: "Conflicting branches $branch and ${job.branch}" }
+            }
+        }
+        let exists = call(["git", "-C", repo.clone(), "show-ref", "--quiet", "--verify", "refs/heads/${job.branch}"])?
+        if ok(exists) { fail Problem { message: "Branch ${job.branch} already exists" } }
+        branches.push(job.branch.clone())
+        plans.push(route(h, job.task, job.agent)?)
+    }
+    let launched: Vec<Tree> = []
+    for i in 0..jobs.len() {
+        let job = jobs[i]
+        let tree = add_tree(h, repo, job.branch, base)?
+        launch(h, tree, plans[i], job.task, parent)?
+        launched.push(select_tree(h, repo, tree.id)?)
+    }
+    std.json.encode(launched)
+}

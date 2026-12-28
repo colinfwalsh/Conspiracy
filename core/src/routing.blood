@@ -1,0 +1,54 @@
+namespace conspiracy
+
+@derive(std.Json)
+priv struct Route {
+    agent: str
+    model: str
+    tier: str
+    source: str
+}
+
+priv fn agent_name(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let which = if name.is_empty() {
+        if std.sys.which("codex", .AllowScripts).is_some() { "codex" } else { "claude" }
+    } else { name.clone() }
+    if which != "claude" && which != "codex" {
+        fail Problem { message: "Choose codex or claude" }
+    }
+    if std.sys.which(which, .AllowScripts).is_none() {
+        fail Problem { message: "Install $which or choose another agent" }
+    }
+    which
+}
+
+priv fn model_name(agent: str, tier: str) -> str needs { std.sys.Env } fails { Problem } {
+    let default_model = match tier {
+        "fast" => if agent == "codex" { "gpt-6-luna" } else { "haiku" }
+        "standard" => if agent == "codex" { "gpt-6.2-sol" } else { "sonnet" }
+        "deep" => if agent == "codex" { "gpt-6.3-astra" } else { "opus" }
+        _ => fail Problem { message: "Invalid Laya response" }
+    }
+    let key = std.text.ascii_upper_str("CONSPIRACY_${agent}_$tier")
+    let model = env(key, default_model)
+    for c in model.chars() {
+        if c < 33 || c > 126 || c == ';' || c == '#' {
+            fail Problem { message: "Invalid model in $key" }
+        }
+    }
+    model
+}
+
+priv fn route(h: Host, task: str, name: str) -> Route needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let agent = agent_name(name)?
+    if task.trim().is_empty() {
+        return Route { agent, model: "", tier: "", source: "interactive" }
+    }
+    if task.len() > 48000 { fail Problem { message: "Task exceeds 48 KB" } }
+    let python = "${h.data}/laya-env/bin/python"
+    if !(std.sys.Fs.exists(python) ?? false) {
+        fail Problem { message: "Laya is missing. Run conspiracy setup-laya to enable worker routing." }
+    }
+    let tier = run([python, "-I", "${h.support}/classify.py", task.clone()])?.trim()
+    let model = model_name(agent, tier)?
+    Route { agent, model, tier, source: "laya" }
+}

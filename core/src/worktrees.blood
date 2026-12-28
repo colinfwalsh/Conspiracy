@@ -1,0 +1,156 @@
+namespace conspiracy
+
+@derive(std.Json)
+priv struct Tree {
+    id: str
+    path: str
+    branch: str = ""
+    head: str = ""
+    locked: bool = false
+    missing: bool = false
+    primary: bool = false
+    state: str = "idle"
+    agent: str = ""
+    model: str = ""
+    tier: str = ""
+    role: str = ""
+    parent: str = ""
+    exit: str = ""
+}
+
+// Git's NUL form keeps spaces, quotes and newlines in paths unambiguous.
+priv fn parse_trees(raw: str) -> Vec<Tree> {
+    let result: Vec<Tree> = []
+    for record in raw.split("\x00\x00") {
+        let fields = record.split("\x00")
+        if fields.is_empty() || !fields[0].starts_with("worktree ") || fields.contains("bare") { continue }
+        let path = fields[0][9..].clone()
+        let row = Tree { id: identity(path), path, primary: result.is_empty() }
+        for field in fields {
+            if field.starts_with("branch refs/heads/") { row.branch = field[18..].clone() }
+            if field.starts_with("HEAD ") { row.head = field[5..].clone() }
+            if field.starts_with("locked") { row.locked = true }
+            if field.starts_with("prunable") { row.missing = true }
+        }
+        result.push(move row)
+    }
+    result
+}
+
+priv fn trees(repo: str) -> Vec<Tree> needs { std.sys.Process } fails { Problem } {
+    let raw = run(["git", "-C", repo.clone(), "worktree", "list", "--porcelain", "-z"])?
+    let rows = parse_trees(raw)
+    if rows.is_empty() { fail Problem { message: "No Git worktrees found" } }
+    rows
+}
+
+test "Git porcelain preserves whitespace and detached heads" {
+    let rows = parse_trees("worktree /a b\x00HEAD 123\x00branch refs/heads/main\x00\x00worktree /a\nb\x00HEAD abc\x00detached\x00locked reason\x00\x00")
+    assert rows.len() == 2
+    assert rows[0].branch == "main"
+    assert rows[1].path == "/a\nb" && rows[1].locked
+    assert rows[1].branch.is_empty() && rows[0].id != rows[1].id
+}
+
+@derive(std.Json)
+priv struct Snapshot {
+    trees: Vec<Tree>
+    socket: str
+    watch: str
+    gitdir: str
+}
+
+priv fn live_trees(h: Host, repo: str) -> Vec<Tree> needs { std.sys.Process } fails { Problem } {
+    let rows = trees(repo)?
+    let format = "#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{@agent}\t#{@model}\t#{@tier}\t#{@role}\t#{@parent}\tend"
+    let result = call(tmux(h, ["list-panes", "-a", "-F", format]))?
+    if !ok(result) {
+        if result.stderr.contains("no server running") || result.stderr.contains("No such file or directory") || result.stderr.contains("no sessions") {
+            return rows
+        }
+        fail Problem { message: result.stderr.trim() }
+    }
+    let positions: Map<str, u64> = Map.new()
+    for i in 0..rows.len() { positions.insert(rows[i].id.clone(), i) }
+    for line in result.stdout.lines() {
+        let parts = line.split("\t")
+        if parts.len() != 9 { continue }
+        let .Some(i) = positions.lookup(parts[0]) else { continue }
+        rows[i].state = if parts[1] != "1" { "running" } else if parts[2] == "0" { "done" } else { "failed" }
+        rows[i].exit = parts[2].clone()
+        rows[i].agent = parts[3].clone()
+        rows[i].model = parts[4].clone()
+        rows[i].tier = parts[5].clone()
+        rows[i].role = parts[6].clone()
+        rows[i].parent = parts[7].clone()
+    }
+    rows
+}
+
+priv fn select_tree(h: Host, repo: str, id: str) -> Tree needs { std.sys.Process } fails { Problem } {
+    let rows = live_trees(h, repo)?
+    for tree in move rows {
+        if tree.id == id { return tree }
+    }
+    fail Problem { message: "Unknown worktree $id. Run conspiracy list for current IDs." }
+}
+
+priv fn new_tree(h: Host, repo: str, branch: str) -> Tree needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    check_branch(branch)?
+    add_tree(h, repo, branch, head(repo)?)?
+}
+
+priv fn check_branch(branch: str) needs { std.sys.Process } fails { Problem } {
+    if branch.is_empty() || branch.starts_with("-") || branch.contains("@{") || branch == "HEAD" {
+        fail Problem { message: "Enter a valid new branch name" }
+    }
+    let _ = run(["git", "check-ref-format", "refs/heads/$branch"])?
+}
+
+priv fn head(repo: str) -> str needs { std.sys.Process } fails { Problem } {
+    run(["git", "-C", repo.clone(), "rev-parse", "--verify", "HEAD^{commit}"])?.trim()
+}
+
+priv fn add_tree(h: Host, repo: str, branch: str, base: str) -> Tree needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let rows = trees(repo)?
+    let group = identity(rows[0].path)
+    let folder = "${h.data}/worktrees/$group"
+    std.sys.Fs.make_dir_all(folder)?
+    let slug = branch.replace("/", "-")
+    let path = "$folder/$slug-${identity(branch)[0..8]}"
+    if std.sys.Fs.exists(path)? { fail Problem { message: "Worktree directory exists at $path" } }
+    let _ = run(["git", "-C", repo.clone(), "worktree", "add", "-b", branch.clone(), "--", path, base.clone()])?
+    for tree in move trees(repo)? {
+        if tree.branch == branch { return tree }
+    }
+    fail Problem { message: "Created $branch but Git did not list it" }
+}
+
+@derive(std.Json)
+priv struct Changes { text: str }
+
+// Limit output while Git is still writing. A generated file can otherwise
+// dominate both the process's memory and the time to switch tabs.
+priv fn preview(argv: Vec<str>, limit: u64) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .Capture
+    cmd.timeout_ns = 15000000000
+    let output = std.sys.run_bytes(cmd, limit)?
+    let text = std.text.from_utf8_lossy(output.stdout)
+    if output.truncated { return "$text\n…\n" }
+    if !(output.status is .Code { code: 0 }) {
+        fail Problem { message: "Git (${output.status}) ${std.text.from_utf8_lossy(output.stderr)}" }
+    }
+    text
+}
+
+priv fn changes(repo: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let text = preview(["git", "--no-optional-locks", "-C", repo.clone(), "status", "--short"], 65536)?
+    if !text.is_empty() {
+        let base = call(["git", "-C", repo.clone(), "rev-parse", "--verify", "HEAD"])?
+        let rev = if ok(base) { "HEAD" } else { "--cached" }
+        let patch = preview(["git", "-C", repo.clone(), "diff", "--no-ext-diff", "--no-textconv", "--no-color", rev, "--"], 262144)?
+        if !patch.is_empty() { text.push("\n"); text.push(patch) }
+    }
+    std.json.encode(Changes { text })
+}

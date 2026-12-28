@@ -1,0 +1,166 @@
+namespace conspiracy
+
+const HELP: str = r#"Conspiracy 0.1.0
+Usage: conspiracy [--repo PATH] [--json] COMMAND
+  open [PATH]                  Launch the navigator (default)
+  list                         Show all worktrees and sessions
+  new BRANCH                   Create an isolated worktree from HEAD
+  start ID [AGENT]             Start an interactive parent
+  batch FILE                   Dispatch up to 16 independent JSON assignments
+  spawn BRANCH TASK [AGENT]    Create a tree and dispatch a routed worker
+  work ID TASK [AGENT]         Dispatch a worker in an idle tree
+  route TASK [AGENT]           Preview the local routing decision
+  changes                      Show uncommitted changes in the current tree
+  read ID                      Capture recent output
+  send ID TEXT                 Submit a line to an interactive parent
+  wait ID [SECONDS]            Wait for exit (default 60, max 3600)
+  stop ID                      Close the session, keeping files and branch
+  skill install [AGENT]        Install the orchestration skill (default Codex)
+  setup-laya                   Install the offline CPU classifier
+  mcp [--control ID]           Serve MCP on stdio (read-only by default)
+AGENT is codex or claude. Commands emit JSON by default.
+"#
+
+priv fn required(args: Vec<str>, i: u64) -> str fails { Problem } {
+    if i >= args.len() || args[i].trim().is_empty() {
+        fail Problem { message: "Missing argument. See conspiracy --help" }
+    }
+    args[i].clone()
+}
+
+priv fn interactive(program: str, args: Vec<str>) needs { std.sys.Process } fails { Problem } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    let result = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => fail Problem { message: "Could not start $program" }
+    }
+    if !ok(result) { fail Problem { message: "$program exited with ${result.status}" } }
+}
+
+priv fn skill(h: Host, agent: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let home = env("HOME", "")
+    let root = match agent {
+        "codex" => env("CODEX_HOME", "$home/.codex")
+        "claude" => env("CLAUDE_CONFIG_DIR", "$home/.claude")
+        _ => fail Problem { message: "Choose codex or claude" }
+    }
+    let target = "$root/skills/conspiracy-orchestration"
+    std.sys.Fs.make_dir_all("$target/agents")?
+    for file in ["SKILL.md", "agents/openai.yaml"] {
+        let contents = std.sys.Fs.read("${h.support}/skill/$file")?
+        if std.sys.Fs.exists("$target/$file")? && std.sys.Fs.read("$target/$file")? != contents {
+            fail Problem { message: "Existing skill differs at $target/$file" }
+        }
+        std.sys.Fs.write_atomic("$target/$file", contents)?
+    }
+    std.json.encode(target)
+}
+
+priv fn execute(h: Host, repo: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { Problem, std.sys.IoError } {
+    let cmd = args.get(0) ?? "open"
+    match cmd {
+        "open" => {
+            let path = args.get(1) ?? repo.clone()
+            interactive("${h.bin}/conspiracy-ui", [path])?
+            return ""
+        }
+        "help" | "-h" | "--help" => return HELP
+        "--version" => return "0.1.0"
+        "setup-laya" => {
+            interactive("${h.support}/setup-laya", [])?
+            return ""
+        }
+        "skill" => {
+            if required(args, 1)? != "install" { fail Problem { message: "Use conspiracy skill install" } }
+            return skill(h, args.get(2) ?? "codex")?
+        }
+        "changes" => return changes(repo)?
+        "route" => return std.json.encode(route(h, required(args, 1)?, args.get(2) ?? "")?)
+        _ => ()
+    }
+    std.sys.Fs.make_dir_all(h.state)?
+    if cmd == "list" {
+        let rows = live_trees(h, repo)?
+        let gitdir = run(["git", "-C", repo.clone(), "rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim()
+        return std.json.encode(Snapshot { trees: rows, socket: h.socket.clone(), watch: h.state.clone(), gitdir })
+    }
+    let id = required(args, 1)?
+    if cmd == "batch" { return batch(h, repo, id)? }
+    if cmd == "read" {
+        let tree = select_tree(h, repo, id)?
+        return std.json.encode(Report { text: capture(h, tree)?, tree })
+    }
+    if cmd == "wait" {
+        let limit = std.num.parse_u64(args.get(2) ?? "60") ?? 0
+        if limit == 0 || limit > 3600 { fail Problem { message: "Wait for 1 to 3600 seconds" } }
+        let start = std.sys.Clock.now()
+        loop {
+            // Subscribe before checking the pane so even an immediate exit is observed.
+            // Directory events cover atomic renames and the tmux pane-died touch.
+            let watch = std.sys.pal_watch_linux_open()?
+            defer std.sys.pal_watch_linux_close(watch.ifd, watch.ep)
+            if std.sys.pal_watch_linux_add_watch(watch.ifd, h.state, 0x184) < 0 {
+                fail Problem { message: "Cannot watch the session state directory" }
+            }
+            let tree = select_tree(h, repo, id)?
+            if tree.state != "running" {
+                return std.json.encode(Report { text: capture(h, tree)?, tree })
+            }
+            let elapsed = (std.sys.Clock.now() - start) / 1000000
+            if elapsed >= limit * 1000 { fail Problem { message: "Still running at timeout" } }
+            let _ = std.sys.pal_watch_linux_wait(watch.ep, (limit * 1000 - elapsed).to_i32())?
+        }
+    }
+    if cmd == "new" {
+        let tree = new_tree(h, repo, id)?
+        changed(h)?
+        return std.json.encode(tree)
+    }
+    if cmd == "spawn" || cmd == "work" || cmd == "start" {
+        let worker = cmd != "start"
+        let task = if worker { required(args, 2)? } else { "" }
+        let name = args.get(if worker { 3 } else { 2 }) ?? ""
+        let plan = route(h, task, name)?
+        let root = run(["git", "-C", repo.clone(), "rev-parse", "--show-toplevel"])?.trim()
+        let parent = if worker { identity(root) } else { "" }
+        let tree = if cmd == "spawn" { new_tree(h, repo, id)? } else { select_tree(h, repo, id)? }
+        launch(h, tree, plan, task, parent)?
+        return std.json.encode(select_tree(h, repo, tree.id)?)
+    }
+    let tree = select_tree(h, repo, id)?
+    match cmd {
+        "send" => send(h, tree, required(args, 2)?)?
+        "stop" => stop(h, tree)?
+        _ => fail Problem { message: "Unknown command. See conspiracy --help" }
+    }
+    std.json.encode(select_tree(h, repo, id)?)
+}
+
+@derive(std.Json)
+priv struct Report { tree: Tree, text: str }
+
+priv fn cli() needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let args = std.os.args()
+    let repo = "."
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--json" { i += 1; continue }
+        if args[i] == "--repo" { repo = required(args, i + 1)?; i += 2; continue }
+        break
+    }
+    let h = host()?
+    if (args.get(i) ?? "") == "mcp" { return serve(h, repo, args.slice(i, args.len()))? }
+    let result = execute(h, repo, args.slice(i, args.len()))?
+    if !result.is_empty() { std.sys.Stdio.write_out("$result\n")? }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { cli()?; 0 } catch {
+            Problem { message } => { std.sys.Stdio.eprintln(message); 1 }
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path $kind"); 1 }
+        }
+    }
+}

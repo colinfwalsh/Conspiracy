@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+base="${XDG_DATA_HOME:-$HOME/.local/share}/conspiracy"
+mkdir -p "$base"
+cd "$base"
+if [[ ! -x laya-env/bin/python ]]; then
+  uv venv laya-env --python 3.12
+fi
+uv pip install --python laya-env/bin/python --torch-backend=cpu 'laya==0.7.0'
+revision=ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5
+checksum=891102d372688fc2a094dac56a384bc537b87c63f21f9f3dac0be2b7cbc8d86c
+stage=$(mktemp -d .checkpoint.XXXXXXXX)
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$stage"/{encoder,tokenizer}
+for file in config.json rl_agent_config.json tokenizer/tokenizer.json tokenizer/tokenizer_config.json encoder/config.json model.safetensors; do
+  curl --retry 3 -fsSL "https://huggingface.co/convaiinnovations/laya/resolve/$revision/$file" -o "$stage/$file"
+done
+echo "$checksum  $stage/model.safetensors" | sha256sum -c
+mkdir -p laya
+cp -r "$stage/." laya/
+echo "Installed Laya in $base/laya"

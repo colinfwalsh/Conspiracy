@@ -1,0 +1,89 @@
+namespace conspiracy
+
+priv fn agent_args(plan: Route, task: str, worker: bool) -> Vec<str> {
+    let args: Vec<str> = [plan.agent.clone()]
+    if worker {
+        if plan.agent == "codex" {
+            args.push("exec")
+            args.push("--sandbox")
+            args.push("workspace-write")
+        } else {
+            args.push("--print")
+            args.push("--permission-mode")
+            args.push("acceptEdits")
+        }
+    }
+    if !plan.model.is_empty() {
+        args.push("--model")
+        args.push(plan.model.clone())
+    }
+    if !task.is_empty() {
+        args.push("--")
+        // A trailing semicolon in a tmux argument can terminate a command.
+        args.push("$task\n")
+    }
+    args
+}
+
+priv fn changed(h: Host) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic("${h.state}/changed", "1")?
+}
+
+priv fn launch(h: Host, tree: Tree, plan: Route, task: str, parent: str) needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if tree.state != "idle" { fail Problem { message: "This worktree already has a session. Stop it before starting another." } }
+    if tree.missing || !std.sys.Fs.exists(tree.path)? { fail Problem { message: "Worktree directory missing" } }
+    let worker = !parent.is_empty()
+    let role = if worker { "worker" } else { "parent" }
+    let path = env("PATH", "/usr/bin")
+    let args: Vec<str> = [
+        "new-session", "-d", "-s", tree.id.clone(), "-x", "112", "-y", "34",
+        "-c", tree.path.replace("#", "##"),
+        "-e", "CONSPIRACY_STATE=${h.state}", "-e", "CONSPIRACY_ID=${tree.id}",
+        "-e", "CONSPIRACY_CLI=${h.exe}", "-e", "CONSPIRACY_ROLE=$role",
+        "--", "env", "PATH=${h.bin}:$path"
+    ]
+    for arg in move agent_args(plan, task, worker) { args.push(move arg) }
+    for pair in [["@agent", plan.agent.clone()], ["@model", plan.model.clone()], ["@tier", plan.tier.clone()], ["@role", role], ["@parent", parent.clone()]] {
+        args.push(";")
+        args.push("set-option")
+        args.push("-t")
+        args.push(tree.id.clone())
+        args.push(pair[0].clone())
+        args.push(pair[1].clone())
+    }
+    let _ = run(tmux(h, args))?
+    changed(h)?
+}
+
+priv fn capture(h: Host, tree: Tree) -> str needs { std.sys.Process } fails { Problem } {
+    if tree.state == "idle" { fail Problem { message: "No session to read" } }
+    run(tmux(h, ["capture-pane", "-p", "-J", "-S", "-200", "-t", "=${tree.id}:"]))?.trim()
+}
+
+priv fn send(h: Host, tree: Tree, text: str) needs { std.sys.Process } fails { Problem } {
+    if tree.state != "running" || tree.role != "parent" {
+        fail Problem { message: "Only a running interactive parent accepts messages" }
+    }
+    if text.trim().is_empty() || text.len() > 8192 {
+        fail Problem { message: "Send one line of up to 8192 bytes" }
+    }
+    for c in text.chars() {
+        if c < 32 || (c >= 127 && c <= 159) { fail Problem { message: "Control keys are not allowed" } }
+    }
+    let target = "=${tree.id}:"
+    let line = if text.ends_with(";") { "$text " } else { text.clone() }
+    let _ = run(tmux(h, ["send-keys", "-t", target.clone(), "-l", "--", line, ";", "send-keys", "-t", target, "Enter"]))?
+}
+
+priv fn stop(h: Host, tree: Tree) needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if tree.state == "idle" { fail Problem { message: "No session to stop" } }
+    let _ = run(tmux(h, ["kill-session", "-t", "=${tree.id}"]))?
+    changed(h)?
+}
+
+test "prompts are one argument and never a tmux separator" {
+    let plan = Route { agent: "codex", model: "test", tier: "fast", source: "laya" }
+    let args = agent_args(plan, "--foo; $(command);", true)
+    assert args[1] == "exec"
+    assert args[args.len() - 1] == "--foo; $(command);\n"
+}
