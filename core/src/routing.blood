@@ -1,54 +1,226 @@
 namespace conspiracy
 
 @derive(std.Json)
-priv struct Route {
+priv struct Context {
+    files: Vec<str> = []
+    manifests: Vec<str> = []
+    imports: u64 = 0
+    lines: u64 = 0
+    parts: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct Quota {
+    name: str
+    account: str = ""
+    home: str = ""
+    ready: bool = true
+    active: bool = true
+    used: i64 = -1
+    threshold: i64 = 95
+}
+
+@derive(std.Json)
+priv struct Signals { context: Context, quotas: Vec<Quota>, local: Vec<str> }
+@derive(std.Json)
+priv struct Class { tier: str, category: str }
+@derive(std.Json, Copy)
+priv struct Record { passed: i64 = 0, failed: i64 = 0 }
+
+@derive(std.Json)
+priv struct Candidate {
     agent: str
     model: str
-    tier: str
-    source: str
+    score: i64
+    used: i64
+    passed: i64
+    failed: i64
+    excluded: str
 }
 
-priv fn agent_name(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
-    let which = if name.is_empty() {
-        if std.sys.which("codex", .AllowScripts).is_some() { "codex" } else { "claude" }
-    } else { name.clone() }
-    if which != "claude" && which != "codex" {
-        fail Problem { message: "Choose codex or claude" }
-    }
-    if std.sys.which(which, .AllowScripts).is_none() {
-        fail Problem { message: "Install $which or choose another agent" }
-    }
-    which
+@derive(std.Json)
+priv struct Route {
+    agent: str = ""
+    harness: str = ""
+    model: str = ""
+    tier: str = ""
+    category: str = ""
+    source: str = "interactive"
+    retry: str = ""
+    next_tier: str = ""
+    home: str = ""
+    port: str = ""
+    context: Context = Context {}
+    candidates: Vec<Candidate> = []
 }
 
-priv fn model_name(agent: str, tier: str) -> str needs { std.sys.Env } fails { Problem } {
-    let default_model = match tier {
-        "fast" => if agent == "codex" { "gpt-6-luna" } else { "haiku" }
-        "standard" => if agent == "codex" { "gpt-6.2-sol" } else { "sonnet" }
-        "deep" => if agent == "codex" { "gpt-6.3-astra" } else { "opus" }
-        _ => fail Problem { message: "Invalid Laya response" }
-    }
-    let key = std.text.ascii_upper_str("CONSPIRACY_${agent}_$tier")
-    let model = env(key, default_model)
-    for c in model.chars() {
-        if c < 33 || c > 126 || c == ';' || c == '#' {
-            fail Problem { message: "Invalid model in $key" }
-        }
-    }
-    model
+priv fn record_path(h: Host, harness: str, model: str, category: str) -> str {
+    let key = identity("$harness/$model/$category")
+    "${h.state}/history/$key.json"
 }
 
-priv fn route(h: Host, task: str, name: str) -> Route needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
-    let agent = agent_name(name)?
-    if task.trim().is_empty() {
-        return Route { agent, model: "", tier: "", source: "interactive" }
+priv fn history(path: str) -> Record needs { std.sys.Fs } {
+    std.json.decode<Record>(std.sys.Fs.read_text(path) ?? "") ?? Record {}
+}
+
+priv fn record(h: Host, plan: Route, passed: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${h.state}/history")?
+    let path = record_path(h, plan.harness, plan.model, plan.category)
+    let lock = std.sys.Fs.lock_path("$path.lock")?
+    defer std.sys.Fs.Lock.release(move lock)
+    let prior = history(path)
+    if prior.passed + prior.failed >= 64 {
+        prior.passed /= 2
+        prior.failed /= 2
     }
+    if passed { prior.passed += 1 } else { prior.failed += 1 }
+    std.sys.Fs.write_atomic(path, std.json.encode(prior))?
+}
+
+priv fn classify(h: Host, task: str) -> Class needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if task.is_empty() { return Class { tier: "", category: "" } }
     if task.len() > 48000 { fail Problem { message: "Task exceeds 48 KB" } }
     let python = "${h.data}/laya-env/bin/python"
     if !(std.sys.Fs.exists(python) ?? false) {
         fail Problem { message: "Laya is missing. Run conspiracy setup-laya to enable worker routing." }
     }
-    let tier = run([python, "-I", "${h.support}/classify.py", task.clone()])?.trim()
-    let model = model_name(agent, tier)?
-    Route { agent, model, tier, source: "laya" }
+    let raw = run([python, "-I", "${h.support}/classify.py", task.clone()])?.trim()
+    let result = std.json.decode<Class>(raw) ?? Class { tier: raw, category: "coding" }
+    if !"fast,standard,deep".split(",").contains(result.tier)
+        || !"coding,design,testing,writing".split(",").contains(result.category) {
+        fail Problem { message: "Invalid Laya response" }
+    }
+    result
+}
+
+priv fn signals(h: Host, repo: str, task: str, profiles: Vec<Profile>, port: str) -> Signals needs { std.sys.Process } fails { Problem } {
+    let args: Vec<str> = ["python3", "-I", "${h.support}/signals.py", repo.clone(), task.clone(), port.clone()]
+    for profile in profiles { args.push(profile.usage.clone()) }
+    let raw = run(args)?
+    std.json.decode<Signals>(raw) catch {
+        std.json.Bad { .. } => fail Problem { message: "Invalid routing signals" }
+    }
+}
+
+priv fn quota(quotas: Vec<Quota>, profile: Profile) -> Quota {
+    for q in quotas {
+        if q.name != profile.usage { continue }
+        if (profile.account.is_empty() && q.active) || q.account == profile.account { return q.clone() }
+    }
+    Quota { name: profile.usage.clone(), ready: profile.account.is_empty() }
+}
+
+priv fn local_model(requested: str, models: Vec<str>) -> str {
+    let tag = requested.replace("ollama/", "")
+    if tag.is_empty() { tag = models.get(0) ?? "" }
+    if !tag.contains(":") { tag.push(":latest") }
+    if !models.contains(tag) { return "" }
+    "ollama/$tag"
+}
+
+priv fn ollama_port() -> str needs { std.sys.Env } fails { Problem } {
+    let number = std.num.parse_u64(env("CONSPIRACY_OLLAMA_PORT", "11434")) ?? 0
+    if number == 0 || number > 65535 { fail Problem { message: "Invalid Ollama port" } }
+    "$number"
+}
+
+priv fn providers(h: Host) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let profiles = catalog_profiles()?
+    for i in 0..profiles.len() {
+        if profiles[i].name != "ollama" { continue }
+        let models = signals(h, ".", "", [], ollama_port()?)?.local
+        profiles[i].fast = local_model(profiles[i].fast, models)
+        profiles[i].standard = local_model(profiles[i].standard, models)
+        profiles[i].deep = local_model(profiles[i].deep, models)
+    }
+    std.json.encode(profiles)
+}
+
+priv fn fit(profile: Profile, kind: Class, first: str) -> i64 {
+    if profile.name == "ollama" {
+        if kind.tier == "fast" { return 50 }
+        if kind.tier == "standard" { return 4 }
+        return -20
+    }
+    let score: i64 = if profile.name == first { 6 } else { 0 }
+    if profile.harness == "codex" && (kind.category == "coding" || kind.category == "testing") { score += 18 }
+    if profile.harness == "claude" && (kind.category == "writing" || kind.category == "design") { score += 18 }
+    if profile.harness == "agy" && kind.category == "testing" { score += 28 }
+    if profile.harness == "agy" && kind.category == "writing" { score += 12 }
+    score
+}
+
+priv fn route(h: Host, repo: str, task: str, name: str) -> Route needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let worker = !task.is_empty()
+    let profiles = catalog_profiles()?
+    let first = preferred()
+    let pin = match name {
+        "antigravity" => "agy"
+        "local" => "ollama"
+        "auto" | "" => if worker { "" } else { provider_names()?.get(0) ?? "" }
+        _ => name.clone()
+    }
+    let kind = classify(h, task)?
+    let port = ""
+    for profile in profiles {
+        if profile.name == "ollama" && (pin == "ollama" || (pin.is_empty() && profile.automatic)) {
+            port = ollama_port()?
+        }
+    }
+    let data = signals(h, repo, task, profiles, port)?
+    let context = data.context
+    if worker && (context.files.len() >= 4 || context.imports >= 40 || context.lines >= 1600) {
+        kind.tier = "deep"
+    } else if kind.tier == "fast" && (context.files.len() >= 2 || context.imports >= 12 || context.lines >= 500 || context.manifests.len() >= 3) {
+        kind.tier = "standard"
+    }
+    if !context.parts.is_empty() && trees(repo)?[0].folder { context.parts = [] }
+    let best = Route { context, tier: kind.tier.clone(), category: kind.category.clone() }
+    let high: i64 = -10000
+    let failure = "No eligible provider for '$name'. Run conspiracy providers."
+    for profile in profiles {
+        if !pin.is_empty() && profile.name != pin { continue }
+        if pin.is_empty() && !profile.automatic { continue }
+        let local = profile.name == "ollama"
+        let q = quota(data.quotas, profile)
+        let model = model_for(profile, kind.tier)
+        let excluded = ""
+        if local {
+            model = local_model(model, data.local)
+            if model.is_empty() { excluded = "No matching local Ollama tool model on port $port" }
+        } else if !q.ready && (pin.is_empty() || !profile.account.is_empty()) {
+            excluded = "Account unavailable"
+        } else if pin.is_empty() && q.used >= q.threshold {
+            excluded = "Usage threshold reached"
+        }
+        if !worker && !local && profile.name == profile.harness { model = "" }
+        let prior = history(record_path(h, profile.harness, model, kind.category))
+        let score = fit(profile, kind, first)
+        score += 40 * (prior.passed - prior.failed) / (prior.passed + prior.failed + 1)
+        if !local && q.used >= 0 { score -= q.used * q.used / 120 }
+        best.candidates.push(Candidate { agent: profile.name.clone(), model: model.clone(), score, used: if local { -1 } else { q.used }, passed: prior.passed, failed: prior.failed, excluded: excluded.clone() })
+        if !excluded.is_empty() {
+            if !pin.is_empty() { failure = excluded }
+            continue
+        }
+        if score <= high { continue }
+        high = score
+        best.agent = profile.name.clone()
+        best.harness = profile.harness.clone()
+        best.model = model.clone()
+        best.home = if profile.account.is_empty() { "" } else { q.home.clone() }
+        best.port = if local { port.clone() } else { "" }
+        best.retry = ""
+        best.next_tier = ""
+        if worker {
+            best.source = "laya"
+            if !local && kind.tier != "deep" && env("CONSPIRACY_RETRY","1") != "0" {
+                let next = if kind.tier == "fast" { "standard" } else { "deep" }
+                let stronger = model_for(profile, next)
+                if stronger != model { best.retry = stronger; best.next_tier = next }
+            }
+        }
+    }
+    if best.agent.is_empty() { fail Problem { message: failure } }
+    best
 }

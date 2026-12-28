@@ -9,6 +9,8 @@ priv struct Tree {
     locked: bool = false
     missing: bool = false
     primary: bool = false
+    folder: bool = false
+    attempt: str = ""
     state: str = "idle"
     agent: str = ""
     model: str = ""
@@ -37,11 +39,29 @@ priv fn parse_trees(raw: str) -> Vec<Tree> {
     result
 }
 
+priv fn directory(repo: str) -> str needs { std.sys.Process } fails { Problem } {
+    let raw = run(["realpath", "-ze", "--", repo.clone()])?
+    raw[0..raw.len()-1].clone()
+}
+
 priv fn trees(repo: str) -> Vec<Tree> needs { std.sys.Process } fails { Problem } {
-    let raw = run(["git", "-C", repo.clone(), "worktree", "list", "--porcelain", "-z"])?
-    let rows = parse_trees(raw)
-    if rows.is_empty() { fail Problem { message: "No Git worktrees found" } }
-    rows
+    let result = call(["git", "-C", repo.clone(), "worktree", "list", "--porcelain", "-z"])?
+    let path = directory(repo)?
+    if ok(result) {
+        let rows = parse_trees(result.stdout)
+        // Opening a nested directory must not silently widen the workspace.
+        for row in rows {
+            if row.path == path { return rows }
+        }
+    }
+    if !ok(call(["test", "-d", path.clone()])?) { fail Problem { message: "Choose a directory" } }
+    [Tree { id: identity(path), path, primary: true, folder: true }]
+}
+
+priv fn require_git(repo: str) needs { std.sys.Process } fails { Problem } {
+    if trees(repo)?[0].folder {
+        fail Problem { message: "Creating branches requires Git. Use work ID TASK to run in this folder." }
+    }
 }
 
 test "Git porcelain preserves whitespace and detached heads" {
@@ -58,14 +78,17 @@ priv struct Snapshot {
     socket: str
     watch: str
     gitdir: str
+    providers: Vec<str>
 }
 
 priv fn live_trees(h: Host, repo: str) -> Vec<Tree> needs { std.sys.Process } fails { Problem } {
     let rows = trees(repo)?
-    let format = "#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{@agent}\t#{@model}\t#{@tier}\t#{@role}\t#{@parent}\tend"
+    let format = "#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{@agent}\t#{@model}\t#{@tier}\t#{@role}\t#{@parent}\t#{@attempt}\tend"
     let result = call(tmux(h, ["list-panes", "-a", "-F", format]))?
     if !ok(result) {
-        if result.stderr.contains("no server running") || result.stderr.contains("No such file or directory") || result.stderr.contains("no sessions") {
+        // The last pane can close between socket connect and list-panes.
+        if result.stderr.contains("no server running") || result.stderr.contains("No such file or directory")
+            || result.stderr.contains("no sessions") || result.stderr.contains("server exited unexpectedly") {
             return rows
         }
         fail Problem { message: result.stderr.trim() }
@@ -74,7 +97,7 @@ priv fn live_trees(h: Host, repo: str) -> Vec<Tree> needs { std.sys.Process } fa
     for i in 0..rows.len() { positions.insert(rows[i].id.clone(), i) }
     for line in result.stdout.lines() {
         let parts = line.split("\t")
-        if parts.len() != 9 { continue }
+        if parts.len() != 10 { continue }
         let .Some(i) = positions.lookup(parts[0]) else { continue }
         rows[i].state = if parts[1] != "1" { "running" } else if parts[2] == "0" { "done" } else { "failed" }
         rows[i].exit = parts[2].clone()
@@ -83,6 +106,7 @@ priv fn live_trees(h: Host, repo: str) -> Vec<Tree> needs { std.sys.Process } fa
         rows[i].tier = parts[5].clone()
         rows[i].role = parts[6].clone()
         rows[i].parent = parts[7].clone()
+        rows[i].attempt = parts[8].clone()
     }
     rows
 }
@@ -96,6 +120,7 @@ priv fn select_tree(h: Host, repo: str, id: str) -> Tree needs { std.sys.Process
 }
 
 priv fn new_tree(h: Host, repo: str, branch: str) -> Tree needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    require_git(repo)?
     check_branch(branch)?
     add_tree(h, repo, branch, head(repo)?)?
 }
@@ -145,6 +170,7 @@ priv fn preview(argv: Vec<str>, limit: u64) -> str needs { std.sys.Process } fai
 }
 
 priv fn changes(repo: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    if trees(repo)?[0].folder { fail Problem { message: "Changes requires a Git worktree" } }
     let text = preview(["git", "--no-optional-locks", "-C", repo.clone(), "status", "--short"], 65536)?
     if !text.is_empty() {
         let base = call(["git", "-C", repo.clone(), "rev-parse", "--verify", "HEAD"])?

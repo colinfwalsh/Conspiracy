@@ -1,5 +1,6 @@
 """Offline Laya binding. Keep one short-lived CPU reader per desktop user."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import socket
@@ -15,9 +16,18 @@ QUESTION = {"tier": {
         "standard": "Typical coding, bug fix, tests or feature implementation",
         "deep": "Complex architecture or hard debugging requiring extensive reasoning",
     },
+}, "category": {
+    "type": "choice",
+    "instructions": "Which type of work best describes the primary deliverable?",
+    "criteria": {
+        "writing": "Documentation, copy editing or explaining code",
+        "testing": "Writing tests, validating behavior, reviewing a patch",
+        "design": "Architecture, planning, interface or UI design",
+        "coding": "Implementing features, debugging, refactoring or fixing code",
+    },
 }}
 home = Path(sys.prefix).parent
-sock = home / "classifier.sock"
+sock = home / "classifier-v2.sock"
 
 
 def serve():
@@ -40,9 +50,11 @@ def serve():
                     try:
                         with conn.makefile("rb") as stream:
                             text = stream.read(65536).decode()
-                        answer = model.predict(text, QUESTION)["answers"]["tier"]
-                        tier = "standard" if answer.get("route") == "review" else answer["choice"]
-                        conn.sendall(tier.encode())
+                        answers = model.predict(text, QUESTION)["answers"]
+                        result = {key: default if answers[key].get("route") == "review"
+                                  else answers[key]["choice"]
+                                  for key, default in (("tier", "standard"), ("category", "coding"))}
+                        conn.sendall(json.dumps(result).encode())
                     except (ValueError, OSError):
                         continue
         finally:
@@ -55,7 +67,8 @@ def classify(task):
         client.connect(str(sock))
         client.sendall(task[:12000].encode())
         client.shutdown(socket.SHUT_WR)
-        return client.recv(32).decode()
+        with client.makefile("rb") as stream:
+            return stream.read(512).decode()
 
 
 def request(task):

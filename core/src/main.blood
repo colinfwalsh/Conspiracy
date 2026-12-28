@@ -1,11 +1,13 @@
 namespace conspiracy
 
-const HELP: str = r#"Conspiracy 0.1.0
+const HELP: str = r#"Conspiracy 0.2.0
 Usage: conspiracy [--repo PATH] [--json] COMMAND
   open [PATH]                  Launch the navigator (default)
   list                         Show all worktrees and sessions
   new BRANCH                   Create an isolated worktree from HEAD
   start ID [AGENT]             Start an interactive parent
+  providers                    List installed harnesses and model profiles
+  dispatch PREFIX TASK [AGENT] Plan and launch independent work or one job
   batch FILE                   Dispatch up to 16 independent JSON assignments
   spawn BRANCH TASK [AGENT]    Create a tree and dispatch a routed worker
   work ID TASK [AGENT]         Dispatch a worker in an idle tree
@@ -18,7 +20,7 @@ Usage: conspiracy [--repo PATH] [--json] COMMAND
   skill install [AGENT]        Install the orchestration skill (default Codex)
   setup-laya                   Install the offline CPU classifier
   mcp [--control ID]           Serve MCP on stdio (read-only by default)
-AGENT is codex or claude. Commands emit JSON by default.
+AGENT is auto, codex, claude, agy, pi, opencode, ollama or a profile. Commands emit JSON by default.
 "#
 
 priv fn required(args: Vec<str>, i: u64) -> str fails { Problem } {
@@ -44,7 +46,10 @@ priv fn skill(h: Host, agent: str) -> str needs { std.sys.Env, std.sys.Fs } fail
     let root = match agent {
         "codex" => env("CODEX_HOME", "$home/.codex")
         "claude" => env("CLAUDE_CONFIG_DIR", "$home/.claude")
-        _ => fail Problem { message: "Choose codex or claude" }
+        "pi" => "$home/.pi/agent"
+        "agy" | "antigravity" => "$home/.gemini/config"
+        "opencode" | "ollama" => "$home/.agents"
+        _ => fail Problem { message: "Choose codex, claude, agy, pi or opencode" }
     }
     let target = "$root/skills/conspiracy-orchestration"
     std.sys.Fs.make_dir_all("$target/agents")?
@@ -67,7 +72,7 @@ priv fn execute(h: Host, repo: str, args: Vec<str>) -> str needs { std.sys.Proce
             return ""
         }
         "help" | "-h" | "--help" => return HELP
-        "--version" => return "0.1.0"
+        "--version" => return "0.2.0"
         "setup-laya" => {
             interactive("${h.support}/setup-laya", [])?
             return ""
@@ -77,16 +82,18 @@ priv fn execute(h: Host, repo: str, args: Vec<str>) -> str needs { std.sys.Proce
             return skill(h, args.get(2) ?? "codex")?
         }
         "changes" => return changes(repo)?
-        "route" => return std.json.encode(route(h, required(args, 1)?, args.get(2) ?? "")?)
+        "providers" => return providers(h)?
+        "route" => return std.json.encode(route(h, repo, required(args, 1)?, args.get(2) ?? "")?)
         _ => ()
     }
     std.sys.Fs.make_dir_all(h.state)?
     if cmd == "list" {
         let rows = live_trees(h, repo)?
-        let gitdir = run(["git", "-C", repo.clone(), "rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim()
-        return std.json.encode(Snapshot { trees: rows, socket: h.socket.clone(), watch: h.state.clone(), gitdir })
+        let gitdir = if rows[0].folder { "" } else { run(["git", "-C", repo.clone(), "rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim() }
+        return std.json.encode(Snapshot { trees: rows, socket: h.socket.clone(), watch: h.state.clone(), gitdir, providers: provider_names()? })
     }
     let id = required(args, 1)?
+    if cmd == "dispatch" { return dispatch(h, repo, Assignment { branch: id, task: required(args, 2)?, agent: args.get(3) ?? "" })? }
     if cmd == "batch" { return batch(h, repo, id)? }
     if cmd == "read" {
         let tree = select_tree(h, repo, id)?
@@ -122,10 +129,13 @@ priv fn execute(h: Host, repo: str, args: Vec<str>) -> str needs { std.sys.Proce
         let worker = cmd != "start"
         let task = if worker { required(args, 2)? } else { "" }
         let name = args.get(if worker { 3 } else { 2 }) ?? ""
-        let plan = route(h, task, name)?
-        let root = run(["git", "-C", repo.clone(), "rev-parse", "--show-toplevel"])?.trim()
-        let parent = if worker { identity(root) } else { "" }
-        let tree = if cmd == "spawn" { new_tree(h, repo, id)? } else { select_tree(h, repo, id)? }
+        let parent = if worker { identity(directory(repo)?) } else { "" }
+        let existing = if cmd == "spawn" {
+            require_git(repo)?
+            Tree { id: "", path: repo.clone() }
+        } else { select_tree(h, repo, id)? }
+        let plan = route(h, existing.path, task, name)?
+        let tree = if cmd == "spawn" { new_tree(h, repo, id)? } else { existing }
         launch(h, tree, plan, task, parent)?
         return std.json.encode(select_tree(h, repo, tree.id)?)
     }
@@ -151,6 +161,14 @@ priv fn cli() needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, s
         break
     }
     let h = host()?
+    if (args.get(i) ?? "") == "_worker" {
+        let raw = required(args, i+1)?
+        let plan = std.json.decode<Route>(raw) catch {
+            std.json.Bad { .. } => fail Problem { message: "Invalid worker plan" }
+        }
+        std.sys.Process.exit(supervise(h, plan, required(args, i+2)?)?)
+        return
+    }
     if (args.get(i) ?? "") == "mcp" { return serve(h, repo, args.slice(i, args.len()))? }
     let result = execute(h, repo, args.slice(i, args.len()))?
     if !result.is_empty() { std.sys.Stdio.write_out("$result\n")? }

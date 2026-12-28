@@ -1,28 +1,79 @@
 namespace conspiracy
 
-priv fn agent_args(plan: Route, task: str, worker: bool) -> Vec<str> {
-    let args: Vec<str> = [plan.agent.clone()]
+priv fn agent_args(plan: Route, task: str, worker: bool, folder: bool) -> Vec<str> {
+    let args: Vec<str> = [plan.harness.clone()]
     if worker {
-        if plan.agent == "codex" {
-            args.push("exec")
-            args.push("--sandbox")
-            args.push("workspace-write")
-        } else {
-            args.push("--print")
-            args.push("--permission-mode")
-            args.push("acceptEdits")
+        match plan.harness {
+            "codex" => {
+                args.push("exec")
+                args.push("--sandbox")
+                args.push("workspace-write")
+                if folder { args.push("--skip-git-repo-check") }
+            }
+            "claude" => {
+                args.push("--print")
+                args.push("--permission-mode")
+                args.push("acceptEdits")
+            }
+            "agy" => {
+                args.push("--mode")
+                args.push("accept-edits")
+                args.push("--disable-slash-commands")
+            }
+            "pi" => { args.push("--print"); args.push("--no-session") }
+            "opencode" => args.push("run")
+            _ => ()
         }
     }
+    if plan.agent == "ollama" { args.push("--standalone") }
     if !plan.model.is_empty() {
         args.push("--model")
         args.push(plan.model.clone())
     }
-    if !task.is_empty() {
-        args.push("--")
-        // A trailing semicolon in a tmux argument can terminate a command.
-        args.push("$task\n")
+    if worker {
+        args.push(if plan.harness == "agy" { "--print" } else { "--" })
+        args.push(if plan.harness == "pi" { "Task:\n$task\n" } else { "$task\n" })
     }
     args
+}
+
+priv fn attempt(plan: Route, task: str, folder: bool) -> u8 needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.argv_command(agent_args(plan, task, true, folder))
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    let result = std.sys.Process.run_status(cmd)?
+    match result.status {
+        .Code { code } => code
+        .Signal { number } => 128 + number
+        _ => 125
+    }
+}
+
+// The worker's lifetime is the lifetime of its tmux pane. Closing the
+// navigator cannot interrupt tracking or leave a retry waiting on the GUI.
+priv fn supervise(h: Host, initial: Route, task: str) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Problem } {
+    let id = env("CONSPIRACY_ID", "")
+    if id.is_empty() || env("CONSPIRACY_ROLE", "") != "worker" || !"codex,claude,agy,opencode,pi".split(",").contains(initial.harness) {
+        fail Problem { message: "Worker session required" }
+    }
+    let folder = env("CONSPIRACY_FOLDER","") == "1"
+    let plan = initial.clone()
+    let status = attempt(plan, task, folder)?
+    if status < 125 && status != 2 {
+        record(h, plan, status == 0) ?? ()
+    }
+    if status == 0 || status == 2 || status >= 125 || plan.retry.is_empty() { return status }
+    plan.model = plan.retry.clone()
+    plan.tier = plan.next_tier.clone()
+    let _ = run(tmux(h, ["set-option", "-t", id.clone(), "@model", plan.model.clone(),
+                         ";", "set-option", "-t", id.clone(), "@tier", plan.tier.clone(),
+                         ";", "set-option", "-t", id.clone(), "@attempt", "2"]))?
+    changed(h)?
+    std.sys.Stdio.write_out("\nConspiracy · exit $status · retrying once with ${plan.model}\n")?
+    let prompt = "A previous attempt failed. Inspect existing edits before continuing. Preserve unrelated work.\n$task"
+    let final_status = attempt(plan, prompt, folder)?
+    if final_status < 125 && final_status != 2 { record(h, plan, final_status == 0) ?? () }
+    final_status
 }
 
 priv fn changed(h: Host) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -35,15 +86,42 @@ priv fn launch(h: Host, tree: Tree, plan: Route, task: str, parent: str) needs {
     let worker = !parent.is_empty()
     let role = if worker { "worker" } else { "parent" }
     let path = env("PATH", "/usr/bin")
+    let cwd = tree.path.replace("#", "##")
+    if cwd.ends_with(";") { cwd.push("/.") }
     let args: Vec<str> = [
         "new-session", "-d", "-s", tree.id.clone(), "-x", "112", "-y", "34",
-        "-c", tree.path.replace("#", "##"),
+        "-c", cwd,
         "-e", "CONSPIRACY_STATE=${h.state}", "-e", "CONSPIRACY_ID=${tree.id}",
         "-e", "CONSPIRACY_CLI=${h.exe}", "-e", "CONSPIRACY_ROLE=$role",
+        "-e", if tree.folder { "CONSPIRACY_FOLDER=1" } else { "CONSPIRACY_FOLDER=0" },
         "--", "env", "PATH=${h.bin}:$path"
     ]
-    for arg in move agent_args(plan, task, worker) { args.push(move arg) }
-    for pair in [["@agent", plan.agent.clone()], ["@model", plan.model.clone()], ["@tier", plan.tier.clone()], ["@role", role], ["@parent", parent.clone()]] {
+    if !plan.home.is_empty() {
+        let key = if plan.harness == "codex" { "CODEX_HOME" } else { "CLAUDE_CONFIG_DIR" }
+        let pin = std.text.ascii_upper_str("OMARCHY_AGENT_${plan.harness}_HOME")
+        let home = env("HOME", "")
+        let value = if plan.home == "$home/.${plan.harness}" { "" } else { plan.home.clone() }
+        args.push("$key=$value")
+        args.push("$pin=$value")
+    }
+    if plan.agent == "ollama" {
+        let endpoint = "http://127.0.0.1:${plan.port}"
+        args.push("OLLAMA_HOST=$endpoint")
+        args.push("OPENCODE_CONFIG_CONTENT={\"enabled_providers\":[\"ollama\"],\"provider\":{\"ollama\":{\"options\":{\"baseURL\":\"$endpoint/v1\"}}}}")
+    }
+    if worker {
+        let launch_plan = plan.clone()
+        launch_plan.context = Context {}
+        launch_plan.candidates = []
+        args.push(h.exe.clone())
+        args.push("_worker")
+        args.push(std.json.encode(launch_plan))
+        // An argument ending in ';' would terminate a tmux command.
+        args.push("$task\n")
+    } else {
+        for arg in move agent_args(plan, task, false, tree.folder) { args.push(move arg) }
+    }
+    for pair in [["@agent", plan.agent.clone()], ["@model", plan.model.clone()], ["@tier", plan.tier.clone()], ["@attempt", if worker { "1" } else { "" }], ["@role", role], ["@parent", if tree.id == parent { "" } else { parent.clone() }]] {
         args.push(";")
         args.push("set-option")
         args.push("-t")
@@ -82,8 +160,8 @@ priv fn stop(h: Host, tree: Tree) needs { std.sys.Process, std.sys.Fs } fails { 
 }
 
 test "prompts are one argument and never a tmux separator" {
-    let plan = Route { agent: "codex", model: "test", tier: "fast", source: "laya" }
-    let args = agent_args(plan, "--foo; $(command);", true)
+    let plan = Route { harness: "codex", agent: "codex", model: "test", tier: "fast", source: "laya" }
+    let args = agent_args(plan, "--foo; $(command);", true, false)
     assert args[1] == "exec"
     assert args[args.len() - 1] == "--foo; $(command);\n"
 }

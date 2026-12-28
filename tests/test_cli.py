@@ -1,6 +1,8 @@
 """Exercise the actual CLI, Git, PTYs and tmux without provider accounts or a GPU."""
 import concurrent.futures
+import http.server
 import json
+import threading
 import os
 from pathlib import Path
 import subprocess
@@ -27,23 +29,28 @@ class Fleet(unittest.TestCase):
         self.repo.mkdir()
         self.env = {
             **os.environ, "HOME": str(root), "GIT_CONFIG_GLOBAL": "/dev/null",
+            "XDG_CONFIG_HOME": str(root / "config"), "CONSPIRACY_OLLAMA_PORT":"1",
             "XDG_STATE_HOME": str(root / "state"), "XDG_DATA_HOME": str(root / "data"),
             "PATH": f"{root}/bin:/usr/bin", "CODEX_HOME": str(root / ".codex"),
             "LC_ALL": "C", "SHELL": "/bin/bash",
         }
         for k in list(self.env):
-            if k.startswith("CONSPIRACY_") or k in ("TMUX", "TMUX_PANE"):
+            if (k.startswith("CONSPIRACY_") and k != "CONSPIRACY_OLLAMA_PORT") or k in ("TMUX", "TMUX_PANE"):
                 del self.env[k]
         self.git("init", "-q", "-b", "main")
         self.git("-c", "user.name=test", "-c", "user.email=test@example.com",
                  "commit", "--allow-empty", "-qm", "base")
         self.router = root / "data/conspiracy/laya-env/bin/python"
         script(self.router, 'case "$3" in *trivial*) echo fast;; *design*) echo deep;; *) echo standard;; esac\n')
-        for agent in ("claude","codex"):
+        for agent in ("claude","codex","agy","pi","opencode","ollama"):
             script(root / "bin" / agent, r'''
 printf 'ready %s %s\n' "$CONSPIRACY_ROLE" "$CONSPIRACY_ID"
 if [[ "$CONSPIRACY_ROLE" = worker ]]; then
     echo "$PWD"
+    echo "$CODEX_HOME" > account
+    echo "${OPENCODE_CONFIG_CONTENT:-}" > opencode-config
+    echo 1 >> attempts
+    if [[ "$*" == *retryme* && "$*" != *astra* ]]; then exit 1; fi
     printf '%s\n' "$@" > invocation
     sleep 0.2
     echo "finished"
@@ -157,6 +164,178 @@ fi
         (path/"SKILL.md").write_text("local edits")
         self.run_cli("skill", "install", success=False)
         self.assertEqual((path/"SKILL.md").read_text(), "local edits")
+
+    def test_directories(self):
+        for folder in (self.base / "notes #1;", self.repo / "subdirectory"):
+            folder.mkdir()
+            snapshot = self.run_cli("list", repo=folder)
+            self.assertEqual(snapshot["gitdir"], "")
+            row, = snapshot["trees"]
+            self.assertTrue(row["folder"])
+            self.assertEqual(row["path"], str(folder))
+            self.run_cli("start", row["id"], "agy", repo=folder)
+            self.assertEqual(self.run_cli("list", repo=folder)["trees"][0]["agent"], "agy")
+            self.run_cli("stop", row["id"], repo=folder)
+            self.run_cli("new", "branch", repo=folder, success=False)
+            self.run_cli("changes", repo=folder, success=False)
+            prompt = "- Edit README.md\n- Test src/main.py"
+            plan = self.run_cli("route", prompt, repo=folder)
+            self.assertEqual(plan["context"]["parts"], [])
+            job, = self.run_cli("dispatch", "here", prompt, "codex", repo=folder)
+            report = self.run_cli("wait", job["id"], "5", repo=folder)
+            self.assertEqual(report["tree"]["state"], "done")
+            self.assertIn("--skip-git-repo-check", (folder/"invocation").read_text())
+            self.assertFalse((folder / ".git").exists())
+            self.run_cli("stop", job["id"], repo=folder)
+        self.run_cli("list", repo=self.repo / "absent", success=False)
+        self.run_cli("list", repo=folder / "invocation", success=False)
+
+    def test_harness_profiles(self):
+        config = self.base / "config/conspiracy/providers.json"
+        config.parent.mkdir(parents=True)
+        profile = {"name": "deepseek", "harness": "opencode", "usage": "deepseek",
+                   "fast": "deepseek/small", "standard": "deepseek/default", "deep": "deepseek/large"}
+        config.write_text(json.dumps([profile]))
+        names = {p["name"] for p in self.run_cli("providers")}
+        self.assertTrue({"agy","claude","pi","codex","ollama","opencode","deepseek"} <= names)
+        self.env["CONSPIRACY_AUTO"] = "deepseek"
+        self.assertEqual(self.run_cli("route","task")["model"],"deepseek/default")
+        for agent,flags in [("antigravity",["--mode","accept-edits","--disable-slash-commands","--model",
+                                            "gemini-4-neon-medium","--print"]),
+                           ("pi",["--print","--no-session","--model","anthropic/claude-sonnet-4-6","--"]),
+                           ("deepseek",["run","--model","deepseek/default","--"])]:
+            prompt = "$(touch injected);"
+            job = self.run_cli("spawn", agent, prompt, agent)
+            self.assertEqual(self.run_cli("wait", job["id"], "5")["tree"]["state"], "done")
+            self.assertEqual((Path(job["path"])/"invocation").read_text().strip().splitlines(),
+                             flags + (["Task:"] if agent=="pi" else []) + [prompt])
+            self.assertFalse((Path(job["path"])/"injected").exists())
+        config.write_text(json.dumps([{**profile, "harness":"bash"}]))
+        self.run_cli("route","task","deepseek",success=False)
+
+    def test_fit_limits_and_context(self):
+        script(self.router, '''case "$3" in
+          *tests*) echo '{"category":"testing","tier":"standard"}';;
+          *design*) echo '{"category":"design","tier":"deep"}';;
+          *) echo '{"category":"coding","tier":"fast"}';;
+        esac\n''')
+        self.assertEqual(self.run_cli("route","tests")["agent"],"agy")
+        self.assertEqual(self.run_cli("route","design")["agent"],"claude")
+        for filename in ("parser.py","utils.py","other.py","constants.py"):
+            (self.repo / filename).write_text("import os\n")
+        (self.repo / "pyproject.toml").write_text("")
+        plan = self.run_cli("route","edit parser.py utils.py other.py constants.py")
+        self.assertEqual(plan["tier"], "deep")
+        self.assertEqual(plan["context"]["imports"], 4)
+        self.assertEqual(plan["context"]["manifests"], ["pyproject.toml"])
+        self.assertEqual(plan["agent"], "codex")
+        cache = self.base / "state/omarchy/agents/usage/agy.json"
+        cache.parent.mkdir(parents=True)
+        limits = {"limits":[{"percent":.98}],"limitsFetchedAt":int(time.time()*1000)}
+        cache.write_text(json.dumps(limits))
+        plan = self.run_cli("route","tests")
+        self.assertEqual(plan["agent"],"codex")
+        self.assertEqual(next(c for c in plan["candidates"] if c["agent"]=="agy")["used"],98)
+        self.assertEqual(self.run_cli("route","tests","agy")["agent"],"agy")
+        for patch in ({"limitsStale":True},{"limitsFetchedAt":1234},
+                      {"limits":[{"percent":.98,"resetsAt":"2020-01-01T00:00:00+00:00"}]}):
+            cache.write_text(json.dumps({**limits,**patch}))
+            self.assertEqual(self.run_cli("route","tests")["agent"],"agy")
+
+    def test_account_scope(self):
+        config = self.base / "config/conspiracy/providers.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps([{"name":"second","harness":"codex","account":"acct2",
+                                       "automatic":True,"fast":"s","standard":"m","deep":"l"}]))
+        registry = self.base / "state/omarchy/agents/accounts/codex.json"
+        registry.parent.mkdir(parents=True)
+        registry.write_text("{}")
+        home = str(self.base / "another account")
+        data = [{"threshold":90,"accounts":[{"id":key,"home":path,"active":active,"signedIn":True,
+                                              "limits":[{"percent":fraction}]} for key,path,active,fraction in
+                                             [("main","",True,.91),("acct2",home,False,.05)]]}]
+        script(self.base / "bin/omarchy-agent-account-list", "echo '"+json.dumps(data)+"'\n")
+        self.assertEqual(self.run_cli("route","write docs")["agent"],"second")
+        job = self.run_cli("spawn","account","write docs")
+        self.assertEqual(self.run_cli("wait",job["id"],"5")["tree"]["state"],"done")
+        self.assertEqual((Path(job["path"])/"account").read_text().strip(),home)
+        self.assertEqual(registry.read_text(),"{}")
+
+    def test_history_and_one_retry(self):
+        self.env["CONSPIRACY_AUTO"]="codex,claude"
+        job = self.run_cli("spawn","adaptive","retryme")
+        report = self.run_cli("wait",job["id"],"5")
+        self.assertEqual((report["tree"]["state"],report["tree"]["attempt"],report["tree"]["tier"]),
+                         ("done","2","deep"))
+        self.assertEqual((Path(job["path"])/"attempts").read_text().splitlines(),["1","1"])
+        self.assertIn("retrying once",report["text"])
+        learned = self.run_cli("route","another task")
+        self.assertEqual(learned["agent"],"claude")
+        self.assertEqual(learned["candidates"][0]["failed"],1)
+        self.assertEqual(self.run_cli("route","design")["agent"],"codex")
+        self.env["CONSPIRACY_RETRY"]="0"
+        job = self.run_cli("spawn","single","failme","claude")
+        self.assertEqual(self.run_cli("wait",job["id"],"5")["tree"]["attempt"],"1")
+        self.assertNotIn("retryme",str([file.read_text() for file in (self.base/"state/conspiracy/history").glob("*.json")]))
+
+    def test_local_ollama(self):
+        class Ollama(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.respond({"models":[{"name":name} for name in
+                                        ["qwen4:cloud", "alias:latest", "text:latest", "qwen4:latest"]]})
+
+            def do_POST(self):
+                tag = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["model"]
+                self.respond({"capabilities":[] if tag=="text:latest" else ["tools"],
+                              "remote_host":"example.org" if tag=="alias:latest" else ""})
+
+            def respond(self, data):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(data).encode())
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1",0), Ollama)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.env["CONSPIRACY_OLLAMA_PORT"] = str(server.server_port)
+        self.env["CONSPIRACY_OLLAMA_FAST"] = "qwen4"
+        fast = self.run_cli("route","trivial change")
+        self.assertEqual((fast["agent"],fast["harness"],fast["model"],fast["retry"]),
+                         ("ollama","opencode","ollama/qwen4:latest",""))
+        self.assertEqual(self.run_cli("route","design complex")["agent"],"codex")
+        job = self.run_cli("spawn","offline","failme","ollama")
+        report = self.run_cli("wait",job["id"],"5")
+        self.assertEqual((report["tree"]["attempt"],report["tree"]["exit"]),("1","7"))
+        folder = Path(job["path"])
+        self.assertEqual((folder/"invocation").read_text().strip().splitlines(),
+                         ["run","--standalone","--model","ollama/qwen4:latest","--","failme"])
+        config = json.loads((folder/"opencode-config").read_text())
+        self.assertEqual(config["enabled_providers"],["ollama"])
+        self.assertEqual(config["provider"]["ollama"]["options"]["baseURL"],
+                         f"http://127.0.0.1:{server.server_port}/v1")
+        for bad in ("missing","qwen4:cloud","alias","text"):
+            self.env["CONSPIRACY_OLLAMA_FAST"] = bad
+            self.run_cli("route","trivial change","ollama",success=False)
+        self.env["CONSPIRACY_OLLAMA_PORT"] = "1"
+        self.run_cli("route","trivial change","ollama",success=False)
+
+    def test_parallel_plan(self):
+        task = "- Document README.md\n- Add tests in test_parser.py"
+        self.assertEqual(len(self.run_cli("route",task)["context"]["parts"]),2)
+        for dependent in ("- Edit x.py\n- Test x.py", "- Update x.py\n- Then test y.py",
+                          "Shared instruction\n"+task,"- Add a test\n- Change the parser"):
+            self.assertEqual(self.run_cli("route",dependent)["context"]["parts"],[])
+        a,b = self.run_cli("dispatch","series",task)
+        self.assertEqual([a["branch"],b["branch"]],["series-1","series-2"])
+        self.assertEqual(a["head"],b["head"])
+        for job in [a,b]:
+            self.assertEqual(self.run_cli("wait",job["id"],"5")["tree"]["state"],"done")
+        self.assertNotIn("test_parser.py",(Path(a["path"])/"invocation").read_text())
+        self.assertNotIn("README.md",(Path(b["path"])/"invocation").read_text())
 
     def rpc(self, control, requests):
         args = [CLI, "--repo", self.repo, "mcp"]

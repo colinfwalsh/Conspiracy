@@ -17,7 +17,7 @@ PortalFilePicker::PortalFilePicker(QObject *parent) : FilePicker(parent) {}
 PortalFilePicker::~PortalFilePicker() { closePendingRequest(); }
 
 void PortalFilePicker::openFolder() {
-    requestFile("OpenFile", tr("Open repository"), {{"modal", true}, {"directory", true}}, Action::Open);
+    requestFile("OpenFile", tr("Open folder"), {{"modal", true}, {"directory", true}}, Action::Open);
 }
 
 bool PortalFilePicker::connectToRequestPath(const QString &path) {

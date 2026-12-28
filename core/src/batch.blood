@@ -17,10 +17,34 @@ priv fn batch(h: Host, repo: str, file: str) -> str needs { std.sys.Process, std
     let jobs = std.json.decode<Vec<Assignment>>(json) catch {
         std.json.Bad { .. } => fail Problem { message: "Expected a JSON array of branch, task and optional agent records" }
     }
+    cohort(h, repo, jobs)?
+}
+
+priv fn dispatch(h: Host, repo: str, request: Assignment) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let prefix = request.branch
+    let task = request.task
+    let agent = request.agent
+    let plan = route(h, repo, task, agent)?
+    if plan.context.parts.is_empty() {
+        let parent = identity(directory(repo)?)
+        let tree = if trees(repo)?[0].folder { select_tree(h, repo, parent)? } else { new_tree(h, repo, prefix)? }
+        launch(h, tree, plan, task, parent)?
+        let output: Vec<Tree> = [select_tree(h, repo, tree.id)?]
+        return std.json.encode(output)
+    }
+    let jobs: Vec<Assignment> = []
+    for part in plan.context.parts {
+        jobs.push(Assignment { branch: "$prefix-${jobs.len()+1}", task: part.clone(), agent: agent.clone() })
+    }
+    cohort(h, repo, jobs)?
+}
+
+priv fn cohort(h: Host, repo: str, jobs: Vec<Assignment>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    require_git(repo)?
     if jobs.is_empty() || jobs.len() > 16 {
         fail Problem { message: "Choose between 1 and 16 assignments per batch" }
     }
-    let root = run(["git", "-C", repo.clone(), "rev-parse", "--show-toplevel"])?.trim()
+    let root = directory(repo)?
     let parent = identity(root)
     let base = head(repo)?
     let branches: Vec<str> = []
@@ -36,7 +60,7 @@ priv fn batch(h: Host, repo: str, file: str) -> str needs { std.sys.Process, std
         let exists = call(["git", "-C", repo.clone(), "show-ref", "--quiet", "--verify", "refs/heads/${job.branch}"])?
         if ok(exists) { fail Problem { message: "Branch ${job.branch} already exists" } }
         branches.push(job.branch.clone())
-        plans.push(route(h, job.task, job.agent)?)
+        plans.push(route(h, repo, job.task, job.agent)?)
     }
     let launched: Vec<Tree> = []
     for i in 0..jobs.len() {

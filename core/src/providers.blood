@@ -1,0 +1,104 @@
+namespace conspiracy
+
+// A profile selects models and an existing adapter. Configuration cannot
+// supply an executable, flags or a shell command.
+@derive(std.Json)
+priv struct Profile {
+    name: str
+    harness: str
+    fast: str
+    standard: str
+    deep: str
+    usage: str = ""
+    account: str = ""
+    automatic: bool = false
+}
+
+priv fn config_dir() -> str needs { std.sys.Env } {
+    let home = env("HOME", "")
+    env("XDG_CONFIG_HOME", "$home/.config")
+}
+
+priv fn preferred() -> str needs { std.sys.Env, std.sys.Fs } {
+    let value = std.sys.Fs.read_text("${config_dir()}/omarchy/defaults/agent") ?? ""
+    if value.trim() == "local" { return "ollama" }
+    value.trim()
+}
+
+priv fn valid_id(name: str) -> bool {
+    if name.is_empty() || name.len() > 48 || name.starts_with("-") { return false }
+    for c in name.chars() {
+        if !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-' { return false }
+    }
+    true
+}
+
+priv fn catalog_profiles() -> Vec<Profile> needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let all: Vec<Profile> = [
+        Profile { name: "codex", harness: "codex", fast: "gpt-6-luna", standard: "gpt-6.2-sol", deep: "gpt-6.3-astra", automatic: true },
+        Profile { name: "claude", harness: "claude", fast: "haiku", standard: "sonnet", deep: "opus", automatic: true },
+        Profile { name: "agy", harness: "agy", fast: "gemini-4-neon-low", standard: "gemini-4-neon-medium", deep: "gemini-4-carbon-high", automatic: true },
+        Profile { name: "ollama", harness: "opencode", fast: "", standard: "", deep: "", automatic: true },
+        Profile { name: "opencode", harness: "opencode", fast: "opencode/deepseek-v4.1-flash-free", standard: "opencode/big-pickle", deep: "opencode/big-pickle" },
+        Profile { name: "pi", harness: "pi", fast: "anthropic/claude-haiku-4-5", standard: "anthropic/claude-sonnet-4-6", deep: "anthropic/claude-opus-4-6" }
+    ]
+    let file = "${config_dir()}/conspiracy/providers.json"
+    if std.sys.Fs.exists(file) ?? false {
+        let raw = std.sys.Fs.read_text(file) ?? ""
+        let extra = std.json.decode<Vec<Profile>>(raw) catch {
+            std.json.Bad { .. } => fail Problem { message: "Expected an array of provider profiles in $file" }
+        }
+        for profile in move extra {
+            if !valid_id(profile.name) || "auto,local,antigravity,ollama".split(",").contains(profile.name)
+                || !"pi,opencode,codex,claude,agy".split(",").contains(profile.harness)
+                || (!profile.usage.is_empty() && !valid_id(profile.usage))
+                || (!profile.account.is_empty() && profile.harness != "codex" && profile.harness != "claude") {
+                fail Problem { message: "Invalid profile ${profile.name} in $file" }
+            }
+            for previous in all {
+                if previous.name == profile.name { fail Problem { message: "Duplicate profile ${profile.name}" } }
+            }
+            all.push(move profile)
+        }
+    }
+    let installed: Vec<Profile> = []
+    let pool = env("CONSPIRACY_AUTO", "").split(",")
+    for profile in move all {
+        if std.sys.which(profile.harness, .AllowScripts).is_none() { continue }
+        if profile.name == "ollama" && std.sys.which("ollama", .AllowScripts).is_none() { continue }
+        if !env("CONSPIRACY_AUTO", "").is_empty() { profile.automatic = pool.contains(profile.name) }
+        if profile.usage.is_empty() { profile.usage = profile.harness.clone() }
+        for tier in ["fast","standard","deep"] {
+            let key = std.text.ascii_upper_str("CONSPIRACY_${profile.name}_$tier").replace("-", "_")
+            let fallback = if tier == "fast" { profile.fast.clone() } else if tier == "deep" { profile.deep.clone() } else { profile.standard.clone() }
+            let model = env(key, fallback)
+            if (model.is_empty() && profile.name != "ollama") || model.starts_with("-") || model.len() > 200 {
+                fail Problem { message: "Invalid model in $key" }
+            }
+            for c in model.chars() {
+                if c < 33 || c > 126 || c == ';' || c == '#' { fail Problem { message: "Invalid model in $key" } }
+            }
+            if tier == "fast" { profile.fast = model }
+            else if tier == "standard" { profile.standard = model }
+            else { profile.deep = model }
+        }
+        installed.push(move profile)
+    }
+    installed
+}
+
+priv fn provider_names() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let names: Vec<str> = []
+    let first = preferred()
+    for profile in move catalog_profiles()? {
+        if profile.name == first { names.insert(0, profile.name.clone()) ?? () }
+        else { names.push(profile.name.clone()) }
+    }
+    names
+}
+
+priv fn model_for(profile: Profile, tier: str) -> str {
+    if tier == "fast" { return profile.fast.clone() }
+    if tier == "deep" { return profile.deep.clone() }
+    profile.standard.clone()
+}

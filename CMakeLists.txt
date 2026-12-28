@@ -30,7 +30,7 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/conspiracy
   DEPENDS core/package.blood ${blood_sources}
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/core VERBATIM)
 add_custom_target(orchestrator ALL DEPENDS ${CMAKE_BINARY_DIR}/conspiracy)
-foreach(asset classify.py tmux.conf)
+foreach(asset classify.py signals.py tmux.conf)
   configure_file(support/${asset} support/${asset} COPYONLY)
 endforeach()
 configure_file(bin/setup-laya support/setup-laya COPYONLY)

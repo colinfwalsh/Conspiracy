@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QEventLoopLocker>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
@@ -15,6 +16,9 @@ Backend::Backend(FilePicker *picker) : m_picker(picker) {
         connect(picker, &FilePicker::openSelected, this, [this](const QUrl &url) { open(url.toLocalFile()); });
         connect(picker, &FilePicker::failed, this, &Backend::report);
     }
+    m_debounce.setSingleShot(true);
+    m_debounce.setInterval(400);
+    connect(&m_debounce, &QTimer::timeout, this, &Backend::requestPreview);
     m_refresh.setSingleShot(true);
     m_refresh.setInterval(80);
     auto changed = [this] { m_refresh.start(); };
@@ -30,19 +34,13 @@ QVariantMap Backend::selected() const {
     return m_trees.value(0).toMap();
 }
 
-QString Backend::project() const { return QFileInfo(m_trees.value(0).toMap()["path"].toString()).fileName(); }
-
-QStringList Backend::providers() const {
-    QStringList names;
-    for (auto name : {"codex", "claude"})
-        if (!QStandardPaths::findExecutable(name).isEmpty())
-            names << name;
-    return names;
+QString Backend::project() const {
+    return m_repo == "/" ? m_repo : QFileInfo(m_repo).fileName();
 }
 
 void Backend::start(const QString &path) {
     m_recent = QSettings().value("recent").toStringList();
-    load(path, path == ".");
+    load(path);
 }
 
 void Backend::open(const QString &path) {
@@ -82,7 +80,9 @@ void Backend::command(const QString &path, const QStringList &args,
 void Backend::watch(const QVariantMap &snapshot) {
     auto state = snapshot["watch"].toString();
     auto git = snapshot["gitdir"].toString();
-    QStringList paths{state, state + "/changed", git, git + "/HEAD", git + "/worktrees", git + "/refs/heads"};
+    QStringList paths{state, state + "/changed"};
+    if (!git.isEmpty())
+        paths << git << git + "/HEAD" << git + "/worktrees" << git + "/refs/heads";
     for (const auto &entry : m_trees) {
         const auto ref = entry.toMap()["branch"].toString();
         if (!ref.isEmpty())
@@ -97,10 +97,10 @@ void Backend::watch(const QVariantMap &snapshot) {
             m_watcher.addPath(path);
 }
 
-void Backend::load(const QString &path, bool initial) {
+void Backend::load(const QString &path) {
     int revision = ++m_revision;
     m_loading = true;
-    command(path, {"list"}, [this, path, initial, revision](auto bytes, auto error) {
+    command(path, {"list"}, [this, path, revision](auto bytes, auto error) {
         if (revision != m_revision)
             return;
         m_loading = false;
@@ -109,21 +109,17 @@ void Backend::load(const QString &path, bool initial) {
             m_refresh.start();
         }
         if (!error.isEmpty()) {
-            if (initial && error.contains("not a git repository")) {
-                if (!m_recent.isEmpty())
-                    load(m_recent.first());
-                return;
-            }
             report(error);
             return;
         }
         auto snapshot = QJsonDocument::fromJson(bytes).object().toVariantMap();
         auto entries = snapshot["trees"].toList();
         if (entries.isEmpty()) {
-            report(tr("No worktrees found"));
+            report(tr("No directory found"));
             return;
         }
         const auto previous = m_repo;
+        m_providers = snapshot["providers"].toStringList();
         m_trees = entries;
         m_repo = entries.first().toMap()["path"].toString();
         m_socket = snapshot["socket"].toString();
@@ -178,7 +174,9 @@ void Backend::action(const QStringList &args) {
         if (!error.isEmpty())
             report(error);
         else {
-            m_id = QJsonDocument::fromJson(bytes).object()["id"].toString();
+            const auto result = QJsonDocument::fromJson(bytes);
+            const auto tree = result.isArray() ? result.array().at(0).toObject() : result.object();
+            m_id = tree["id"].toString();
             emit created();
         }
         refresh();
@@ -188,9 +186,42 @@ void Backend::action(const QStringList &args) {
 void Backend::launch(const QString &agent) { action({"start", m_id, agent}); }
 void Backend::stop() { action({"stop", m_id}); }
 
-void Backend::create(const QString &branch, const QString &task, const QString &agent) {
+void Backend::route(const QString &task, const QString &agent) {
+    ++m_previewRevision;
+    m_preview.clear();
+    emit previewReady();
+    m_debounce.stop();
+    m_pending.clear();
+    if (!task.trimmed().isEmpty()) {
+        m_pending = {"route", task, agent};
+        m_debounce.start();
+    }
+}
+
+// Keep just the newest draft while the CPU classifier is warming up.
+void Backend::requestPreview() {
+    if (m_previewRunning || m_pending.isEmpty())
+        return;
+    m_previewRunning = true;
+    command(selected()["path"].toString(), std::exchange(m_pending, {}),
+            [this, revision = m_previewRevision](auto bytes, auto error) {
+        m_previewRunning = false;
+        if (revision == m_previewRevision) {
+            m_preview = QJsonDocument::fromJson(bytes).object().toVariantMap();
+            if (!error.isEmpty())
+                m_preview.insert("error", error);
+            emit previewReady();
+        }
+        if (!m_debounce.isActive())
+            requestPreview();
+    });
+}
+
+void Backend::create(const QString &branch, const QString &task, const QString &agent, bool split) {
     if (task.trimmed().isEmpty())
         action({"new", branch});
+    else if (split)
+        action({"dispatch", branch, task, agent});
     else if (branch.isEmpty())
         action({"work", m_id, task, agent});
     else
@@ -200,7 +231,7 @@ void Backend::create(const QString &branch, const QString &task, const QString &
 void Backend::terminal() {
     const auto path = selected()["path"].toString();
     if (!QDir(path).exists() || path.isEmpty()) {
-        report(tr("Worktree directory missing"));
+        report(tr("Directory missing"));
         return;
     }
     QString program = QStandardPaths::findExecutable("omarchy-launch-terminal");

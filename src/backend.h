@@ -16,7 +16,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY updated)
     Q_PROPERTY(QString changes READ changes NOTIFY changesReady)
     Q_PROPERTY(bool busy READ busy NOTIFY updated)
-    Q_PROPERTY(QStringList providers READ providers CONSTANT)
+    Q_PROPERTY(QStringList providers READ providers NOTIFY updated)
+    Q_PROPERTY(QVariantMap preview READ preview NOTIFY previewReady)
     Q_PROPERTY(QStringList recent READ recent NOTIFY updated)
 public:
     explicit Backend(FilePicker *picker = nullptr);
@@ -27,7 +28,8 @@ public:
     QString error() const { return m_error; }
     QString changes() const { return m_changes; }
     bool busy() const { return m_busy; }
-    QStringList providers() const;
+    QStringList providers() const { return m_providers; }
+    QVariantMap preview() const { return m_preview; }
     QStringList recent() const { return m_recent; }
 
     void start(const QString &path);
@@ -36,7 +38,8 @@ public:
     Q_INVOKABLE void choose(const QString &id);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void launch(const QString &agent);
-    Q_INVOKABLE void create(const QString &branch, const QString &task, const QString &agent);
+    Q_INVOKABLE void create(const QString &branch, const QString &task, const QString &agent, bool split);
+    Q_INVOKABLE void route(const QString &task, const QString &agent);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void terminal();
     Q_INVOKABLE void diff();
@@ -44,10 +47,12 @@ public:
 signals:
     void updated();
     void changesReady();
+    void previewReady();
     void created();
 
 private:
-    void load(const QString &path, bool initial = false);
+    void load(const QString &path);
+    void requestPreview();
     void action(const QStringList &args);
     void command(const QString &path, const QStringList &args, std::function<void(QByteArray, QString)> done);
     void watch(const QVariantMap &snapshot);
@@ -56,7 +61,12 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_refresh;
     QVariantList m_trees;
-    QStringList m_recent;
+    QStringList m_recent, m_providers;
+    QVariantMap m_preview;
+    QTimer m_debounce;
+    QStringList m_pending;
+    int m_previewRevision = 0;
+    bool m_previewRunning = false;
     QString m_id, m_repo, m_socket, m_error, m_changes;
     bool m_busy = false, m_loading = false, m_again = false;
     int m_revision = 0, m_diffRevision = 0;

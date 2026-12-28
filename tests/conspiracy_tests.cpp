@@ -367,6 +367,8 @@ private slots:
         Theme theme(dir.path());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, dir.path());
+        qputenv("XDG_CONFIG_HOME", dir.path().toUtf8() + "/config");
+        qputenv("CONSPIRACY_AUTO", "codex");
         qputenv("XDG_STATE_HOME", dir.path().toUtf8() + "/state");
         qputenv("XDG_DATA_HOME", dir.path().toUtf8() + "/data");
         qputenv("GIT_CONFIG_GLOBAL", "/dev/null");
@@ -383,7 +385,9 @@ private slots:
             return write(file, "#!/bin/bash\n" + body) &&
                     QFile::setPermissions(file, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         };
-        QVERIFY(makeTool("codex", "echo tty-ready\nwhile IFS= read -r line; do echo received-$line; done\n"));
+        QVERIFY(QDir().mkpath(dir.filePath("data/conspiracy/laya-env/bin")));
+        QVERIFY(makeTool("data/conspiracy/laya-env/bin/python", "echo standard\n"));
+        QVERIFY(makeTool("codex", "if [[ $1 == exec ]]; then echo worker-ready; exit; fi\necho tty-ready\nwhile IFS= read -r line; do echo received-$line; done\n"));
         QVERIFY(makeTool("omarchy-launch-terminal", "echo \"$PWD\" > \"$XDG_STATE_HOME/where\"\n"));
         Backend backend;
         Terminal terminal(&theme);
@@ -451,6 +455,27 @@ private slots:
         QTest::keyClick(window, Qt::Key_G, Qt::ControlModifier);
         QTRY_COMPARE(backend.changes(), "No uncommitted changes");
         QTest::keyClick(window, Qt::Key_G, Qt::ControlModifier);
+        backend.stop();
+        QTRY_COMPARE(backend.selected()["state"].toString(), "idle");
+        const auto notes = dir.filePath("plain folder");
+        QVERIFY(QDir().mkpath(notes));
+        backend.open(notes);
+        QTRY_COMPARE(backend.project(), "plain folder");
+        QVERIFY(backend.selected()["folder"].toBool());
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QVERIFY(!createBox->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
+        QTRY_VERIFY(createBox->property("opened").toBool());
+        QVERIFY(createBox->property("here").toBool());
+        auto *workerMenu = window->findChild<QObject *>("workerMenu");
+        QVERIFY(workerMenu);
+        QTRY_COMPARE(workerMenu->property("count").toInt(), backend.providers().size() + 1);
+        QTest::keyClick(window, Qt::Key_X);
+        QTRY_COMPARE(backend.preview()["agent"].toString(), "codex");
+        QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(backend.selected()["state"].toString(), "done");
+        QTRY_VERIFY(terminal.contents().contains("worker-ready"));
+        QVERIFY(!QFile::exists(notes + "/.git"));
         backend.stop();
         QTRY_COMPARE(backend.selected()["state"].toString(), "idle");
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));

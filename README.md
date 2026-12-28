@@ -2,13 +2,15 @@
 
 ![Conspiracy showing a parent terminal beside five Git worktrees](docs/navigator.png)
 
-Conspiracy is a keyboard-driven agent navigator for Omarchy. Select a Git worktree to see its live terminal, switch to **Changes** to review the checkout, or press **Ctrl+T** for a shell in the same directory. The screenshot shows a disposable project with simulated agent output.
+Conspiracy is a keyboard-driven agent navigator for Omarchy. Select a folder or Git worktree to see its live terminal, switch to **Changes** to review the checkout, or press **Ctrl+T** for a shell in the same directory. The screenshot shows a disposable project with simulated agent output.
 
 ## First run
 
-Open **Conspiracy** in the Omarchy launcher or run `conspiracy open /path/to/repo`. Without a path, the app tries the current directory, then the last repository. Use **Ctrl+O** to choose another. Launch Codex or Claude Code with **Enter**. Each worktree gets one Conspiracy session. Returning to it reattaches to that session.
+Open **Conspiracy** in the Omarchy launcher or run `conspiracy open /path/to/folder`. The current directory is the default. Use **Ctrl+O** to choose another. Pick a harness and press **Enter**. Each directory gets one Conspiracy session. Returning to it reattaches to that session.
 
-**Ctrl+D** dispatches a one-shot worker. Give it a task and a new branch name. Conspiracy branches from the selected checkout's committed HEAD and runs the worker there. Unsaved and uncommitted changes stay in the original tree. You can also dispatch into an idle existing checkout. **Ctrl+N** creates just the checkout.
+In a regular directory, **Ctrl+D** runs a worker directly against your files. Conspiracy leaves the directory’s Git setup alone. This also works for a subdirectory inside a larger checkout. Stop or clear the existing session before launching another there.
+
+At a Git worktree root, **Ctrl+D** dispatches a worker. Give it a task and a new branch name. Conspiracy branches from the selected checkout's committed HEAD and runs the worker there. Unsaved and uncommitted changes stay in the original tree. You can also dispatch into an idle existing checkout. **Ctrl+N** creates just the checkout.
 
 Running, finished, failed and idle sessions have distinct indicators. Hover a row for its path and state. Closing the window detaches. **Stop** terminates the selected agent and discards terminal history after confirmation. **Clear** removes an exited session. Both preserve the worktree and branch. A reboot ends tmux sessions. Git worktrees remain discoverable.
 
@@ -25,22 +27,22 @@ conspiracy skill install codex
 conspiracy skill install claude
 ```
 
-The launcher needs `~/.local/bin` on PATH. Use an installed and authenticated `codex` or `claude` CLI. The app uses your existing Omarchy provider dispatchers. Only install the skills for the providers you use. The installer refuses to overwrite different skill contents. Reopen the agent after installing.
+The launcher needs `~/.local/bin` on PATH. Use an installed and configured Codex, Claude Code, Antigravity, OpenCode or Pi CLI. Python 3 supports local routing. The app uses your existing Omarchy provider dispatchers. Choose the skill install target for your harness from `codex`, `claude`, `agy`, `pi` or `opencode`. The installer refuses to overwrite different skill contents. Reopen the agent after installing.
 
-Interactive parents use the provider's normal model and permission settings. Codex workers run `codex exec --sandbox workspace-write`. Claude workers use `claude --print --permission-mode acceptEdits`. Dispatch authorizes the worker to edit its checkout and may use your provider subscription. Git worktrees share repository metadata, configuration and machine access. Use trusted repositories and review worker output before integration.
+Interactive parents use the provider's normal model and permission settings. Codex workers run `codex exec --sandbox workspace-write`. Claude workers use `claude --print --permission-mode acceptEdits`. Antigravity uses `agy --mode accept-edits --print`. Pi and OpenCode use their noninteractive modes. Dispatch authorizes the worker to edit its checkout and may use your provider subscription. Git worktrees share repository metadata, configuration and machine access. Use trusted repositories and review worker output before integration.
 
 ## Keys
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+O | Open a repository |
+| Ctrl+O | Open a folder |
 | Ctrl+K | Search branches, agents and models |
 | Alt+↑ / Alt+↓ | Switch worktrees |
-| Enter | Launch the chosen parent in an idle worktree |
+| Enter | Launch the chosen parent in an idle folder or worktree |
 | Ctrl+N | Create a worktree |
 | Ctrl+D | Dispatch a worker |
 | Ctrl+Enter | Submit from the task field |
-| Ctrl+T | Launch the desktop terminal in the selected worktree |
+| Ctrl+T | Launch the desktop terminal in the selected directory |
 | Ctrl+G | Toggle agent and uncommitted changes |
 | Ctrl+R | Refresh worktrees and the visible diff |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy a mouse selection or paste |
@@ -51,22 +53,63 @@ The app follows Omarchy's theme, rounding, text size and language. English, Dani
 
 ## Routing
 
-The CPU classifier uses the [Laya classic English checkpoint](https://huggingface.co/convaiinnovations/laya). `setup-laya` uses uv to create a private Python environment and downloads pinned weights with a checksum check. Allow about 2 GB for the installation plus download caches. The first request starts an offline process that exits after five minutes of inactivity. The window can open and run parents without loading it.
+The CPU classifier uses the [Laya classic English checkpoint](https://huggingface.co/convaiinnovations/laya). `setup-laya` creates a private Python environment with uv and verifies pinned weights. Allow about 2 GB plus download caches. The first classification starts an offline process that exits after five minutes of inactivity. Parents can launch without Laya. For workers, a missing classifier stops dispatch before any branches are created.
 
 ```sh
-conspiracy route 'Correct a typo in the README' codex
-conspiracy route 'Redesign search ranking and migrate the index' claude
+conspiracy providers
+conspiracy route 'Correct a typo in README.md'
+conspiracy route 'Add tests for the parser' agy
+conspiracy route 'Review these changes' ollama
 ```
 
-The classifier chooses one of three tiers. Blood maps that tier to a provider model. Routing is local. Dispatch sends the full task to the chosen agent. Put the important requirements first because the English encoder has a 512-token context. The classifier may misjudge a task, and model access depends on your account. Routing fails visibly if Laya is unavailable.
+`route` previews a decision without launching a model for the task. Check `agent`, `harness`, `model`, `tier` and `retry`. Each entry in `candidates` includes a score, percentage used (−1 when unknown), previous successes and failures, and any reason for exclusion. Model availability and sign-in depend on the harness. The preview in **Ctrl+D** runs after a short typing pause.
 
-| Tier | Codex | Claude Code |
-| --- | --- | --- |
-| fast | gpt-6-luna | haiku |
-| standard | gpt-6.2-sol | sonnet |
-| deep | gpt-6.3-astra | opus |
+1. Laya classifies the prompt by difficulty and type of work. Put important requirements first because its English encoder has a 512-token context.
+2. Conspiracy examines up to 32 referenced files inside the selected directory, reading at most 32 KiB each. File counts, size, import counts and build manifests can raise the tier. This analysis stays local. A worker gets the full task and can inspect its own working directory.
+3. Automatic mode favors local Ollama for fast jobs, Codex for implementation, Claude for design and writing, and Antigravity for testing. Omarchy’s preferred agent gets a small bonus. These are initial preferences. Fresh usage limits and local results can change the winner.
+4. The highest eligible score wins. A named profile pins the provider and overrides usage preferences. For one worker, the desktop pins the profile shown in the preview. Parallel tasks are routed independently.
+5. Workers record exit outcomes by harness, model and category under `$XDG_STATE_HOME/conspiracy/history`. The counters lose weight over time as more runs complete. They store no prompts. A zero exit does not establish that the patch is correct.
 
-Override a mapping with `CONSPIRACY_CODEX_FAST`, `CONSPIRACY_CODEX_STANDARD`, `CONSPIRACY_CODEX_DEEP`, or the equivalent `CONSPIRACY_CLAUDE_*` variable in the launching environment. If omitted, the provider defaults to Codex when installed, then Claude. A model flag from the classifier cannot change the provider or supply a command.
+A failed worker may retry **once** in the same checkout with the next distinct tier on its profile. Partial edits remain. Exit 2, signals and exits of 125 or higher stop immediately. Ollama and deep-tier workers get one attempt. See `attempt` in `list`, or set `CONSPIRACY_RETRY=0` to avoid the additional run and possible cost.
+
+### Models and harnesses
+
+| Profile | Fast | Standard | Deep |
+| --- | --- | --- | --- |
+| `codex` | gpt-6-luna | gpt-6.2-sol | gpt-6.3-astra |
+| `claude` | haiku | sonnet | opus |
+| `agy` (Antigravity) | gemini-4-neon-low | gemini-4-neon-medium | gemini-4-carbon-high |
+| `ollama` via OpenCode | Local tool model | Local tool model | Local tool model |
+| `opencode` | opencode/deepseek-v4.1-flash-free | opencode/big-pickle | opencode/big-pickle |
+| `pi` | anthropic/claude-haiku-4-5 | anthropic/claude-sonnet-4-6 | anthropic/claude-opus-4-6 |
+
+Check model IDs with `agy models`, `opencode models` or `pi --list-models`. Override any entry with `CONSPIRACY_<PROFILE>_<TIER>`, such as `CONSPIRACY_CODEX_DEEP` or `CONSPIRACY_OLLAMA_FAST=qwen4`. Use uppercase and replace hyphens with underscores. Generic Pi and OpenCode profiles require an explicit selection by default. `CONSPIRACY_AUTO=ollama,codex` limits automatic routing to those profiles. Set `CONSPIRACY_AUTO=ollama` to keep automatic model selection local.
+
+### Local Ollama
+
+Install Ollama and OpenCode. For the Qwen example, try `ollama run qwen4` once, exit the chat, then check `ollama list` and `opencode models`. Choose **Ollama · OpenCode** or pin `ollama` at the CLI. Conspiracy queries the loopback Ollama API for installed, tool-capable models and prefers `qwen4:latest`. It never pulls weights. Tags marked as cloud or remote are excluded. Use `CONSPIRACY_OLLAMA_PORT` for a loopback port other than 11434.
+
+```sh
+conspiracy --repo "$PWD" list
+conspiracy --repo "$PWD" work "$id" 'Explain the structure of this folder' ollama
+```
+
+The worker uses `opencode run --standalone --model ollama/qwen4:latest` with Ollama enabled on loopback. If a pinned local model is unavailable, dispatch fails without choosing a cloud model. OpenCode tools and extensions retain their own network permissions. For context settings see [Ollama’s OpenCode guide](https://docs.ollama.com/integrations/opencode).
+
+### Providers and accounts
+
+Add an array in `~/.config/conspiracy/providers.json` or under `$XDG_CONFIG_HOME`. Profiles use an existing adapter and its authentication. Supply exact model IDs from the harness. For example, the following maps a DeepSeek profile to OpenCode and a second Codex profile to an Omarchy account. Replace the sample IDs before use.
+
+```json
+[
+  {"name":"deepseek","harness":"opencode","usage":"deepseek","automatic":false,
+   "fast":"deepseek/deepseek-chat","standard":"deepseek/deepseek-chat","deep":"deepseek/deepseek-reasoner"},
+  {"name":"work","harness":"codex","account":"acct2","automatic":true,
+   "fast":"gpt-6-luna","standard":"gpt-6.2-sol","deep":"gpt-6.3-astra"}
+]
+```
+
+Omarchy’s local `agents/usage` records provide the highest consumed percentage across open limits. Automatic selection excludes accounts at their configured threshold (95% by default). Stale data and measurements older than 30 minutes are ignored. No usage refresh runs during dispatch. To opt another Codex or Claude subscription into routing, use its ID from `omarchy agent account list`. Its config home is set for that child only. The desktop account stays selected. Keep profiles for different organizations out of the same automatic pool if tasks should stay separate.
 
 ## Orchestration
 
@@ -91,6 +134,14 @@ Use `start ID [AGENT]` for a parent, `work ID TASK [AGENT]` for an idle tree, `s
 
 ### Parallel dispatch
 
+For a file-scoped list of independent tasks, select the split option in **Ctrl+D** or run the following command.
+
+```sh
+conspiracy dispatch polish $'- Document the shortcuts in README.md\n- Add layout tests in tests/test_ui.py'
+```
+
+Conspiracy creates `polish-1` and `polish-2` when the tasks can run independently. The planner accepts two to eight bullet or numbered lines with distinct file paths. It keeps the request together if a line lacks a file, the tasks appear dependent, or the directory lacks worktree isolation. Check `context.parts` in `route` before dispatch. The file and dependency checks are heuristic. Use `spawn` to force a single new branch or `work` to run in place.
+
 Run `conspiracy batch jobs.json` with up to 16 independent assignments. Each new branch starts at the same commit. The returned array preserves assignment order.
 
 ```json
@@ -104,7 +155,7 @@ Conspiracy checks the assignments and classifies all tasks before creating workt
 
 ## NVIDIA NOCA
 
-Conspiracy provides an opt-in stdio MCP server for [NOCA's host relay](https://github.com/NVIDIA/NOCA/blob/main/docs/mcp-support.md). It opens no network listener. Install and configure NOCA separately on the host managing your isolated sandbox. Register as the same user that runs Conspiracy, with the intended repository fixed in the command.
+Conspiracy provides an opt-in stdio MCP server for [NOCA's host relay](https://github.com/NVIDIA/NOCA/blob/main/docs/mcp-support.md). It opens no network listener. Install and configure NOCA separately on the host managing your isolated sandbox. Register as the same user that runs Conspiracy, with the intended directory fixed in the command.
 
 ```sh
 repo=$(git rev-parse --show-toplevel)
@@ -114,7 +165,7 @@ noca mcp add conspiracy --execution-host host --command "$(command -v conspiracy
 noca mcp check conspiracy
 ```
 
-The default tools are `sessions` and `read`. Read access exposes terminal content across the configured repository. For input, choose the exact parent ID from `conspiracy list` and explicitly register it with `--control`. Replace `$id` and `$target` with the desired worktree ID and existing NOCA sandbox.
+The default tools are `sessions` and `read`. Read access exposes terminal content across the configured folder or worktrees. For input, choose the exact parent ID from `conspiracy list` and explicitly register it with `--control`. Replace `$id` and `$target` with the desired worktree ID and existing NOCA sandbox.
 
 ```sh
 noca mcp add conspiracy --replace --execution-host host --command "$(command -v conspiracy)" \
