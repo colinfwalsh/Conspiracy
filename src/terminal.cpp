@@ -2,6 +2,8 @@
 #include "theme.h"
 
 #include <QClipboard>
+#include <QEventLoopLocker>
+#include <memory>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QPainter>
@@ -15,6 +17,7 @@
 Terminal::Terminal(Theme *theme) : m_theme(theme) {
     setAcceptedMouseButtons(Qt::LeftButton);
     setClip(true);
+    connect(qApp, &QGuiApplication::lastWindowClosed, this, &Terminal::closeClient);
     connect(theme, &Theme::changed, this, &Terminal::applyTheme);
     connect(this, &QQuickItem::activeFocusChanged, this, [this] { update(); });
     applyTheme();
@@ -58,11 +61,14 @@ void Terminal::closeClient() {
         m_client = nullptr;
         disconnect(client, nullptr, this, nullptr);
         // Only the local tmux client belongs to this view. The server owns the agent.
-        connect(client, &QProcess::finished, client, &QObject::deleteLater);
-        if (client->state() == QProcess::NotRunning)
+        if (client->state() == QProcess::NotRunning) {
             client->deleteLater();
-        else
+        } else {
+            // Let Qt reap the viewer before it tears down the event loop.
+            auto hold = std::make_shared<QEventLoopLocker>();
+            connect(client, &QProcess::finished, client, [client, hold] { client->deleteLater(); });
             client->kill();
+        }
     }
     if (m_vt)
         vterm_free(m_vt);
@@ -237,7 +243,7 @@ void Terminal::paint(QPainter *p) {
     vterm_state_get_cursorpos(vterm_obtain_state(m_vt), &cursor);
     const int baseline = QFontMetrics(m_font).ascent() + 1;
     const auto bg = m_theme->background();
-    const auto accent = m_theme->accent();
+    const auto emphasis = m_theme->emphasis();
     p->setFont(m_font);
     // Keep typing and cursor motion proportional to the affected rows.
     const auto clip = p->hasClipping() ? p->clipBoundingRect() : boundingRect();
@@ -256,8 +262,8 @@ void Terminal::paint(QPainter *p) {
                 std::swap(foreground, background);
             int offset = y * m_cols + x;
             if (m_first != m_last && offset >= qMin(m_first, m_last) && offset <= qMax(m_first, m_last)) {
-                background = accent;
-                foreground = m_theme->accentForeground();
+                background = emphasis;
+                foreground = bg;
             }
             if (background != bg)
                 p->fillRect(rect, background);
@@ -277,7 +283,7 @@ void Terminal::paint(QPainter *p) {
                 p->drawText(rect.topLeft() + QPointF(0, baseline), glyph);
             }
             if (m_cursor && hasActiveFocus() && y == cursor.row && x == cursor.col)
-                p->fillRect(QRectF(rect.x(), rect.y(), 2, rect.height()), accent);
+                p->fillRect(QRectF(rect.x(), rect.y(), 2, rect.height()), emphasis);
         }
     }
 }

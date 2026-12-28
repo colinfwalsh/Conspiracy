@@ -8,6 +8,7 @@
   "Choose a directory to get started.": "Vælg en mappe for at komme i gang.",
   "Choosing a model locally…": "Vælger en model lokalt…",
   "Clear": "Ryd",
+  "Close": "Luk",
   "Close session": "Luk session",
   "Close this session?": "Luk denne session?",
   "Close window": "Luk vindue",
@@ -30,7 +31,7 @@
   "Folders": "Mapper",
   "Idle": "Ledig",
   "Install a supported agent to get started.": "Installér en understøttet agent for at komme i gang.",
-  "Launch %1": "Start %1",
+  "Launch": "Start",
   "Laya previews the model locally. Use a list with file paths for parallel tasks.": "Laya viser modelvalget lokalt. Brug en liste med filstier til parallelle opgaver.",
   "Local folder": "Lokal mappe",
   "Missing": "Mangler",
@@ -50,7 +51,7 @@
   "Refresh": "Opdatér",
   "Run in %1": "Kør i %1",
   "Running": "Kører",
-  "SESSION": "SESSION",
+  "Session": "Session",
   "Session disconnected": "Forbindelsen til sessionen er afbrudt",
   "Shortcuts": "Genveje",
   "Start an agent": "Start en agent",
@@ -63,6 +64,6 @@
   "This stops the agent and clears its terminal history. Your files stay in place.": "Agenten stoppes, og terminalhistorikken ryddes. Dine filer bevares.",
   "Toggle changes": "Vis eller skjul ændringer",
   "Use the selected worktree": "Brug det valgte arbejdstræ",
-  "WORKTREES": "ARBEJDSTRÆER",
-  "Working…": "Arbejder…"
+  "Working…": "Arbejder…",
+  "Worktrees": "Arbejdstræer"
 }

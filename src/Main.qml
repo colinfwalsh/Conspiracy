@@ -14,17 +14,24 @@ ApplicationWindow {
     title: backend.project ? backend.project + "  ·  Conspiracy" : "Conspiracy"
     color: theme.background
     Material.theme: theme.light ? Material.Light : Material.Dark
-    Material.accent: theme.accent
+    Material.accent: theme.emphasis
     Material.background: theme.background
     Material.foreground: theme.foreground
     readonly property bool rtl: { const language = translator.language; return Qt.locale().textDirection === Qt.RightToLeft }
     readonly property int base: theme.textSize
-    readonly property color fg: theme.foreground
-    readonly property color muted: Qt.tint(theme.background, Qt.alpha(fg, 0.61))
-    readonly property color line: Qt.alpha(fg, 0.115)
-    readonly property color panel: Qt.tint(theme.background, Qt.alpha(fg, 0.033))
-    readonly property color raised: Qt.tint(theme.background, Qt.alpha(fg, 0.075))
-    readonly property color highlight: Qt.tint(theme.background, Qt.alpha(theme.accent, theme.light ? 0.17 : 0.11))
+    // Derive neutral surfaces from the live desktop palette.
+    readonly property color bg: theme.background
+    readonly property color fg: Qt.tint(bg, Qt.alpha(theme.foreground, 0.94))
+    readonly property color muted: Qt.tint(bg, Qt.alpha(theme.foreground, theme.light ? 0.77 : 0.66))
+    readonly property color line: Qt.alpha(fg, 0.095)
+    readonly property color edge: Qt.alpha(fg, 0.16)
+    readonly property color panel: Qt.tint(bg, Qt.alpha(fg, 0.028))
+    readonly property color raised: Qt.tint(bg, Qt.alpha(fg, 0.064))
+    readonly property color highlight: Qt.tint(bg, Qt.alpha(theme.emphasis, theme.light ? 0.14 : 0.125))
+    readonly property color focusRing: Qt.tint(bg, Qt.alpha(theme.emphasis, 0.72))
+    readonly property color warning: Qt.tint(fg, Qt.alpha(theme.colors.red, 0.7))
+    readonly property int barHeight: Math.max(56, base + 43)
+    readonly property bool compact: width < 970 || base > 15
     readonly property var selected: backend.selected
     readonly property bool project: !!selected.id
     readonly property bool folder: !!selected.folder
@@ -32,7 +39,7 @@ ApplicationWindow {
     readonly property bool canBranch: git && !!selected.head && !/^0+$/.test(selected.head)
     readonly property bool canDispatch: project && (canBranch || !live)
     readonly property bool live: project && selected.state !== "idle"
-    readonly property bool popup: createBox.visible || help.visible || confirmBox.visible || projects.visible
+    readonly property bool popup: createBox.visible || help.visible || confirmBox.visible || projects.visible || parentPicker.menuOpen
     readonly property bool available: !backend.busy && !popup
     readonly property string session: live ? selected.id : ""
     readonly property string currentId: selected.id || ""
@@ -54,12 +61,6 @@ ApplicationWindow {
         if (state === "done") return qsTr("Finished")
         if (state === "failed") return qsTr("Failed")
         return qsTr("Idle")
-    }
-    function stateColor(state) {
-        if (state === "running") return theme.colors.green
-        if (state === "done") return theme.colors.cyan
-        if (state === "failed") return theme.colors.red
-        return muted
     }
     function navigate(delta) {
         if (!visibleTrees.length) return
@@ -122,10 +123,39 @@ ApplicationWindow {
         verticalAlignment: Text.AlignVCenter
     }
     component Minor: Caption { color: win.muted; font.pixelSize: win.base }
-    component Hint: Minor {
-        font.pixelSize: win.base - 1
-        font.weight: Font.DemiBold
-        font.letterSpacing: 1.3
+    component Status: Item {
+        id: status
+        required property string phase
+        implicitWidth: 14
+        implicitHeight: 14
+        Accessible.name: win.stateLabel(phase)
+        Accessible.role: Accessible.StaticText
+        Rectangle {
+            anchors.centerIn: parent
+            visible: status.phase === "idle" || status.phase === "running"
+            width: 7; height: 7; radius: 4
+            color: status.phase === "idle" ? "transparent" : Qt.hsla(0.43, 0.24, theme.light ? 0.38 : 0.68, 1)
+            border.width: status.phase === "idle" ? 1 : 0
+            border.color: win.muted
+        }
+        Glyph {
+            visible: status.phase === "done" || status.phase === "failed"
+            name: status.phase === "done" ? "check" : "failed"
+            size: 14
+            ink: status.phase === "done" ? win.muted : win.warning
+        }
+    }
+    component KeyHint: Minor {
+        font.pixelSize: Math.max(10, win.base - 1)
+        horizontalAlignment: Text.AlignHCenter
+        leftPadding: 5; rightPadding: 5
+        topPadding: 2; bottomPadding: 2
+        Rectangle {
+            anchors.fill: parent
+            radius: Math.min(4, theme.radius)
+            color: "transparent"
+            border.color: win.edge
+        }
     }
     component Rule: Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: win.line }
     component Spacer: Item { Layout.fillWidth: true }
@@ -135,59 +165,95 @@ ApplicationWindow {
         property string hint: ""
         property bool primary: false
         property bool surface: false
-        property color ink: primary ? theme.accentForeground : win.fg
+        property string shortcutHint: ""
+        property bool iconOnly: false
+        property color ink: primary ? win.bg : win.fg
+        Accessible.name: text
+        ToolTip.visible: hovered && (iconOnly || !!shortcutHint)
+        ToolTip.delay: 500
+        ToolTip.text: text + (shortcutHint ? "   " + shortcutHint : "")
         property int size: win.base + 1
-        leftPadding: 12
-        rightPadding: 12
-        implicitHeight: Math.max(36, size + 21)
+        leftPadding: iconOnly ? 8 : 11
+        rightPadding: leftPadding
+        implicitHeight: Math.max(32, size + 18)
         opacity: enabled ? 1 : 0.44
         HoverHandler { cursorShape: Qt.PointingHandCursor }
         background: Rectangle {
             radius: theme.radius
-            color: button.primary ? (button.down ? Qt.darker(theme.accent,1.16) : theme.accent)
-                    : button.hovered || button.down ? win.raised : button.surface ? win.panel : "transparent"
+            color: button.primary ? (button.down ? win.focusRing : button.hovered ? win.fg : theme.emphasis)
+                    : button.down ? win.highlight : button.hovered ? win.raised
+                    : button.surface ? win.panel : "transparent"
             border.width: button.visualFocus || (button.surface && !button.primary) ? 1 : 0
-            border.color: button.visualFocus ? theme.accent : win.line
+            border.color: button.visualFocus ? win.focusRing : win.edge
         }
         contentItem: RowLayout {
             spacing: 8
             Glyph { visible: button.symbol !== ""; name: button.symbol; ink: button.ink; size: 17 }
             Caption {
-                visible: !!button.text
+                visible: !!button.text && !button.iconOnly
                 text: button.text
                 font.pixelSize: button.size
-                font.weight: Font.DemiBold
+                font.weight: button.primary ? Font.DemiBold : Font.Medium
                 color: button.ink
                 Layout.fillWidth: !!button.hint || !button.symbol
-                horizontalAlignment: Text.AlignHCenter
+                horizontalAlignment: button.hint && !button.primary ? Text.AlignLeft : Text.AlignHCenter
             }
-            Minor { visible: !!button.hint; text: button.hint; color: button.ink; opacity: 0.7; font.pixelSize: win.base - 1 }
+            KeyHint { visible: !!button.hint && !button.primary; text: button.hint }
+            Minor { visible: !!button.hint && button.primary; text: button.hint; color: button.ink; font.pixelSize: win.base+2 }
+        }
+    }
+    component ChoiceMenu: Menu {
+        margins: 8
+        verticalPadding: 4
+        horizontalPadding: 4
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: win.panel
+            border.color: win.edge
+            radius: theme.radius
+        }
+    }
+    component Choice: MenuItem {
+        id: option
+        property bool current: false
+        implicitHeight: Math.max(34, win.base + 20)
+        horizontalPadding: 9
+        verticalPadding: 0
+        contentItem: RowLayout {
+            Caption { text: option.text; Layout.fillWidth: true; font.pixelSize: win.base + 1 }
+            Glyph { visible: option.current; name: "check"; size: 15; ink: theme.emphasis }
+        }
+        background: Rectangle {
+            radius: Math.min(4, theme.radius)
+            color: option.highlighted || option.hovered ? win.highlight : "transparent"
         }
     }
     component AgentPicker: ActionButton {
         id: picker
         property bool worker: false
+        readonly property bool menuOpen: options.visible
         readonly property string choice: worker ? win.workerChoice : win.provider
+        text: win.name(choice)
         surface: true
+        implicitHeight: Math.max(40,win.base+24)
         enabled: !backend.busy
         onClicked: options.open()
         contentItem: RowLayout {
-            Glyph { name: "agent"; ink: theme.accent; size: 17 }
-            Caption { text: win.name(picker.choice); Layout.fillWidth: true; font.weight: Font.DemiBold }
+            Glyph { name: "agent"; ink: win.muted; size: 17 }
+            Caption { text: picker.text; Layout.fillWidth: true; font.pixelSize: win.base+1; font.weight: Font.Medium }
             Glyph { name: "down"; ink: win.muted; size: 15 }
         }
-        Menu {
+        ChoiceMenu {
             id: options
             objectName: picker.worker ? "workerMenu" : "parentMenu"
             y: picker.height+4
             width: picker.width
-            Material.roundedScale: theme.radius
             Instantiator {
                 model: picker.worker ? ["auto"].concat(Array.from(backend.providers)) : backend.providers
-                delegate: MenuItem {
+                delegate: Choice {
                     required property string modelData
                     text: win.name(modelData)
-                    highlighted: modelData === picker.choice
+                    current: modelData === picker.choice
                     onTriggered: {
                         if (picker.worker) win.workerChoice = modelData
                         else win.parentChoice = modelData
@@ -199,10 +265,31 @@ ApplicationWindow {
         }
     }
     component Tab: ActionButton {
+        id: tab
         property bool chosen: false
         ink: chosen ? win.fg : win.muted
+        Accessible.checkable: true
+        Accessible.checked: chosen
         Layout.fillHeight: true
-        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; visible: parent.chosen; color: theme.accent }
+        background: Item {
+            Rectangle {
+                anchors.centerIn: parent
+                width: parent.width
+                height: 32
+                color: tab.hovered ? win.raised : "transparent"
+                border.width: tab.visualFocus ? 1 : 0
+                border.color: win.focusRing
+                radius: theme.radius
+            }
+            Rectangle {
+                anchors.bottom: parent.bottom
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width - 18
+                height: 2
+                visible: tab.chosen
+                color: theme.emphasis
+            }
+        }
     }
 
     ColumnLayout {
@@ -215,7 +302,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
             Rectangle {
-                Layout.preferredWidth: Math.min(318,Math.max(246,win.width*0.265))
+                Layout.preferredWidth: Math.min(306,Math.max(230,win.width*0.247))
                 Layout.fillHeight: true
                 color: win.panel
                 ColumnLayout {
@@ -225,17 +312,17 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.leftMargin: 20
                         Layout.rightMargin: 12
-                        Layout.preferredHeight: 62
+                        Layout.preferredHeight: win.barHeight
                         spacing: 11
-                        Glyph { name: "logo"; ink: theme.accent; size: 26 }
-                        Caption { text: "Conspiracy"; font.weight: Font.Bold; font.pixelSize: win.base+6; font.letterSpacing: -0.5 }
+                        Glyph { name: "logo"; ink: theme.emphasis; size: 22 }
+                        Caption { text: "Conspiracy"; font.weight: Font.DemiBold; font.pixelSize: win.base+4; font.letterSpacing: -0.35 }
                         Spacer {}
                         ActionButton {
                             symbol: "folder"
+                            iconOnly: true
+                            text: qsTr("Open folder")
+                            shortcutHint: "Ctrl+O"
                             ink: win.muted
-                            Accessible.name: qsTr("Open folder")
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Open folder") + "  Ctrl+O"
                             onClicked: backend.browse()
                         }
                     }
@@ -243,30 +330,30 @@ ApplicationWindow {
                     ColumnLayout {
                         Layout.fillHeight: true
                         Layout.fillWidth: true
-                        Layout.margins: 14
-                        spacing: 12
+                        Layout.margins: 12
+                        spacing: 9
                         ActionButton {
                             id: projectButton
                             Layout.fillWidth: true
-                            surface: true
+                            text: backend.project || qsTr("Folders")
                             onClicked: projects.open()
                             contentItem: RowLayout {
                                 spacing: 9
-                                Glyph { name: "folder"; ink: theme.accent; size: 16 }
-                                Caption { Layout.fillWidth: true; text: backend.project || qsTr("Folders"); font.weight: Font.DemiBold }
+                                Glyph { name: "folder"; ink: win.muted; size: 16 }
+                                Caption { Layout.fillWidth: true; text: projectButton.text; font.weight: Font.DemiBold }
                                 Glyph { name: "down"; size: 15; ink: win.muted }
                             }
-                            Menu {
+                            ChoiceMenu {
                                 id: projects
                                 y: projectButton.height+4
                                 width: projectButton.width
-                                Material.roundedScale: theme.radius
-                                MenuItem { text: qsTr("Open folder"); onTriggered: backend.browse() }
+                                Choice { text: qsTr("Open folder"); onTriggered: backend.browse() }
                                 Instantiator {
                                     model: backend.recent
-                                    delegate: MenuItem {
+                                    delegate: Choice {
                                         required property string modelData
-                                        text: modelData.split("/").pop()
+                                        current: modelData === backend.trees[0]?.path
+                                        text: modelData.split("/").pop() || modelData
                                         onTriggered: backend.open(modelData)
                                         ToolTip.visible: hovered
                                         ToolTip.text: modelData
@@ -283,17 +370,19 @@ ApplicationWindow {
                             visible: win.project
                             leftPadding: win.rtl ? 8 : 36
                             rightPadding: win.rtl ? 36 : 8
-                            implicitHeight: 36
+                            implicitHeight: Math.max(34,win.base+20)
                             placeholderText: win.folder ? qsTr("Find session") : qsTr("Find worktree")
                             font.pixelSize: win.base+1
                             color: win.fg
                             placeholderTextColor: win.muted
+                            selectionColor: theme.emphasis
+                            selectedTextColor: win.bg
                             background: Rectangle {
                                 color: theme.background
                                 radius: theme.radius
-                                border.color: search.activeFocus ? theme.accent : win.line
+                                border.color: search.activeFocus ? win.focusRing : win.line
                                 Glyph { anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; ink: win.muted; size: 16 }
-                                Minor { anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; visible: !search.activeFocus && !search.text && parent.width>205; text: "Ctrl K"; font.pixelSize: win.base-1 }
+                                KeyHint { anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; visible: !search.activeFocus && !search.text && parent.width>215 && win.base<15; text: "Ctrl K" }
                             }
                             onTextChanged: win.query = text.toLowerCase().trim()
                             onAccepted: {
@@ -305,10 +394,10 @@ ApplicationWindow {
                             Keys.onEscapePressed: { clear(); win.contentItem.forceActiveFocus(); win.focusView() }
                         }
                         RowLayout {
-                            Layout.topMargin: 10
-                            Layout.leftMargin: 6
-                            Layout.rightMargin: 6
-                            Hint { text: win.folder ? qsTr("SESSION") : qsTr("WORKTREES"); Layout.fillWidth: true }
+                            Layout.topMargin: 14
+                            Layout.leftMargin: 10
+                            Layout.rightMargin: 12
+                            Minor { text: win.folder ? qsTr("Session") : qsTr("Worktrees"); Layout.fillWidth: true; font.weight: Font.Medium }
                             Minor { text: win.visibleTrees.length.toLocaleString(Qt.locale(), "f", 0) }
                         }
                         ListView {
@@ -317,7 +406,7 @@ ApplicationWindow {
                             Layout.fillHeight: true
                             Layout.fillWidth: true
                             clip: true
-                            spacing: 4
+                            spacing: win.height < 590 ? 1 : 4
                             model: win.visibleTrees
                             ScrollBar.vertical: ScrollBar { width: 6 }
                             delegate: Rectangle {
@@ -325,26 +414,18 @@ ApplicationWindow {
                                 required property var modelData
                                 readonly property bool chosen: modelData.id === win.currentId
                                 width: ListView.view.width
-                                height: 62 + (win.base-12)*2
+                                height: (win.height < 590 ? 47 : 54) + (win.base-12)*2
                                 radius: theme.radius
                                 color: chosen ? win.highlight : rowMouse.containsMouse ? win.raised : "transparent"
-                                Rectangle {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    color: theme.accent
-                                    visible: row.chosen
-                                    width: 3; height: parent.height-16
-                                    radius: Math.min(2,theme.radius)
-                                }
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 12; anchors.rightMargin: 13
+                                    anchors.leftMargin: 10; anchors.rightMargin: 10
                                     spacing: 10
-                                    Glyph { name: row.modelData.folder ? "folder" : "branch"; ink: row.chosen ? theme.accent : win.muted; size: 17 }
+                                    Glyph { name: row.modelData.folder ? "folder" : "branch"; ink: row.chosen ? theme.emphasis : win.muted; size: 16 }
                                     ColumnLayout {
                                         Layout.fillWidth: true
-                                        spacing: 4
-                                        Caption { Layout.fillWidth: true; text: win.branch(row.modelData); font.weight: Font.DemiBold; font.pixelSize: win.base+1 }
+                                        spacing: 3
+                                        Caption { Layout.fillWidth: true; text: win.branch(row.modelData); font.weight: row.chosen ? Font.DemiBold : Font.Medium; font.pixelSize: win.base+1 }
                                         Minor {
                                             Layout.fillWidth: true
                                             text: row.modelData.missing ? qsTr("Missing") : row.modelData.agent ?
@@ -352,11 +433,7 @@ ApplicationWindow {
                                                 row.modelData.folder ? qsTr("Local folder") : row.modelData.primary ? qsTr("Primary worktree") : qsTr("No agent")
                                         }
                                     }
-                                    Rectangle {
-                                        implicitWidth: 8; implicitHeight: 8; radius: 4
-                                        color: row.modelData.state === "idle" ? "transparent" : win.stateColor(row.modelData.state)
-                                        border.color: win.stateColor(row.modelData.state)
-                                    }
+                                    Status { phase: row.modelData.state }
                                 }
                                 MouseArea {
                                     id: rowMouse
@@ -388,7 +465,7 @@ ApplicationWindow {
                             symbol: "plus"
                             hint: win.width > 920 ? (win.canBranch ? "Ctrl N" : "Ctrl O") : ""
                             text: win.canBranch ? qsTr("New worktree") : qsTr("Open folder")
-                            surface: true
+                            implicitHeight: Math.max(36, win.base+20)
                             enabled: !backend.busy
                             onClicked: win.canBranch ? win.openCreate(false) : backend.browse()
                         }
@@ -402,46 +479,55 @@ ApplicationWindow {
                 spacing: 0
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 62
-                    Layout.leftMargin: 22
-                    Layout.rightMargin: 16
-                    spacing: 10
-                    Glyph { name: win.folder ? "folder" : "branch"; ink: win.muted; visible: win.project }
-                    Caption { Layout.fillWidth: true; text: win.branch(win.selected); font.pixelSize: win.base+4; font.weight: Font.DemiBold }
+                    Layout.preferredHeight: win.barHeight
+                    Layout.maximumHeight: win.barHeight
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 14
+                    spacing: 6
+                    Glyph { name: win.folder ? "folder" : "branch"; size: 16; ink: win.muted; visible: win.project }
+                    Caption {
+                        Layout.leftMargin: 3
+                        Layout.maximumWidth: Math.max(74, win.width * 0.20)
+                        Layout.minimumWidth: 36
+                        text: win.branch(win.selected)
+                        font.pixelSize: win.base+2
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideMiddle
+                        ToolTip.visible: truncated && titleMouse.hovered
+                        ToolTip.text: text
+                        HoverHandler { id: titleMouse }
+                    }
+                    Rectangle {
+                        visible: win.git
+                        implicitHeight: 16; implicitWidth: 1; color: win.edge
+                        Layout.leftMargin: 10; Layout.rightMargin: 4
+                    }
+                    Tab { visible: win.git; text: qsTr("Agent"); chosen: !win.showDiff; onClicked: { win.showDiff=false; win.focusView() } }
+                    Tab { visible: win.git; text: qsTr("Changes"); chosen: win.showDiff; onClicked: { if (win.showDiff) backend.diff(); win.showDiff=true } }
+                    Spacer {}
+                    ActionButton {
+                        visible: win.live
+                        text: win.selected.state === "running" ? qsTr("Stop") : qsTr("Clear")
+                        symbol: win.selected.state === "running" ? "stop" : "close"
+                        iconOnly: win.compact
+                        ink: hovered ? win.warning : win.muted
+                        onClicked: confirmBox.open()
+                    }
                     ActionButton {
                         objectName: "terminalButton"
-                        symbol: "terminal"; text: qsTr("Terminal"); hint: win.width > 1000 ? "Ctrl T" : ""
+                        symbol: "terminal"; text: qsTr("Terminal"); shortcutHint: "Ctrl+T"
+                        iconOnly: win.compact
                         visible: win.project; onClicked: backend.terminal()
                     }
                     ActionButton {
-                        primary: win.live
                         surface: true
-                        symbol: "split"; text: qsTr("Dispatch")
+                        symbol: "split"; text: qsTr("Dispatch"); shortcutHint: "Ctrl+D"
+                        iconOnly: win.width < 850 && win.base > 14
                         visible: win.project; enabled: !backend.busy && win.canDispatch
                         onClicked: win.openCreate(true)
                     }
                 }
                 Rule {}
-                RowLayout {
-                    visible: win.project
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 44
-                    Layout.maximumHeight: 44
-                    Layout.leftMargin: 12; Layout.rightMargin: 12
-                    spacing: 2
-                    Tab { text: qsTr("Agent"); symbol: "agent"; chosen: !win.showDiff; onClicked: { win.showDiff=false; win.focusView() } }
-                    Tab { visible: win.git; text: qsTr("Changes"); symbol: "changes"; chosen: win.showDiff; onClicked: { if (win.showDiff) backend.diff(); win.showDiff=true } }
-                    Spacer {}
-                    Minor { visible: win.live && win.width>910; text: win.selected.tier ? (win.selected.attempt === "2" ? "↻  " : "") + win.selected.tier + "  /  " + win.selected.model : win.name(win.selected.agent); Layout.maximumWidth: win.width*0.28; color: win.muted }
-                    ActionButton {
-                        visible: win.live
-                        text: win.selected.state === "running" ? qsTr("Stop") : qsTr("Clear")
-                        symbol: win.selected.state === "running" ? "stop" : "close"
-                        ink: hovered ? theme.colors.red : win.muted
-                        onClicked: confirmBox.open()
-                    }
-                }
-                Rule { visible: win.project }
                 Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -449,7 +535,7 @@ ApplicationWindow {
                     Item {
                         id: viewport
                         objectName: "terminal"
-                        anchors.fill: parent; anchors.margins: 12
+                        anchors.fill: parent; anchors.margins: 18
                         visible: win.live && !win.showDiff
                         LayoutMirroring.enabled: false
                         Component.onCompleted: {
@@ -478,45 +564,54 @@ ApplicationWindow {
                     ColumnLayout {
                         anchors.centerIn: parent
                         visible: !win.showDiff && !win.live
-                        width: Math.min(408, parent.width-32)
-                        spacing: 12
-                        NetworkMark { Layout.alignment: Qt.AlignHCenter; visible: win.height>580 }
+                        width: Math.min(376, parent.width - 48)
+                        spacing: 9
+                        SessionMark {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.bottomMargin: 7
+                            ink: theme.emphasis
+                            paper: win.bg
+                        }
                         Caption {
                             Layout.alignment: Qt.AlignHCenter
                             font.weight: Font.DemiBold
-                            font.pixelSize: win.base+13
-                            font.letterSpacing: -0.6
+                            font.pixelSize: win.base+10
+                            font.letterSpacing: -0.5
                             text: win.project ? qsTr("Start an agent") : qsTr("Open a folder")
                         }
                         Minor {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             horizontalAlignment: Text.AlignHCenter
-                            font.pixelSize: win.base+2
+                            font.pixelSize: win.base+1
                             text: !win.project ? qsTr("Choose a directory to get started.") :
                                   !win.provider ? qsTr("Install a supported agent to get started.") :
                                   qsTr("The session stays active when you close this window.")
                         }
-                        AgentPicker {
-                            Layout.topMargin: 12
-                            Layout.preferredWidth: 290
-                            Layout.maximumWidth: 290
+                        RowLayout {
+                            Layout.topMargin: 15
                             Layout.alignment: Qt.AlignHCenter
-                            visible: win.project && !!win.provider
-                        }
-                        ActionButton {
-                            objectName: "launch"
-                            primary: true
-                            symbol: win.project ? "play" : "folder"
-                            text: win.project ? qsTr("Launch %1").arg(win.name(win.provider)) : qsTr("Open folder")
-                            visible: !win.project || !!win.provider
-                            hint: win.project ? "↵" : "Ctrl O"
-                            Layout.preferredWidth: 290
-                            Layout.maximumWidth: 290
-                            Layout.preferredHeight: 43
-                            Layout.alignment: Qt.AlignHCenter
-                            enabled: !backend.busy && !win.selected.missing
-                            onClicked: win.project ? win.launch() : backend.browse()
+                            Layout.preferredWidth: win.project ? Math.min(352,parent.width) : -1
+                            spacing: 9
+                            AgentPicker {
+                                id: parentPicker
+                                objectName: "parentPicker"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 100
+                                visible: win.project && !!win.provider
+                            }
+                            ActionButton {
+                                objectName: "launch"
+                                primary: true
+                                symbol: win.project ? "" : "folder"
+                                text: win.project ? qsTr("Launch") : qsTr("Open folder")
+                                visible: !win.project || !!win.provider
+                                hint: win.project ? "↵" : "Ctrl O"
+                                leftPadding: 17
+                                implicitHeight: Math.max(40,win.base+24)
+                                enabled: !backend.busy && !win.selected.missing
+                                onClicked: win.project ? win.launch() : backend.browse()
+                            }
                         }
                     }
                 }
@@ -524,13 +619,13 @@ ApplicationWindow {
         }
         Rectangle {
             visible: !!backend.error && !createBox.visible
-            color: Qt.tint(theme.background, Qt.alpha(theme.colors.red,0.08))
+            color: Qt.tint(theme.background, Qt.alpha(win.warning,0.08))
             Layout.fillWidth: true
             implicitHeight: Math.max(40,errorText.implicitHeight+16)
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 16
-                Caption { id: errorText; Layout.fillWidth: true; color: theme.colors.red; wrapMode: Text.Wrap; maximumLineCount: 3; text: backend.error }
-                ActionButton { symbol: "close"; onClicked: backend.report("") }
+                Caption { id: errorText; Layout.fillWidth: true; color: win.warning; wrapMode: Text.Wrap; maximumLineCount: 3; text: backend.error }
+                ActionButton { symbol: "close"; iconOnly: true; text: qsTr("Close"); onClicked: backend.report("") }
             }
         }
         Rule {}
@@ -539,14 +634,19 @@ ApplicationWindow {
             Layout.preferredHeight: 36
             Layout.leftMargin: 18; Layout.rightMargin: 8
             spacing: 10
-            Rectangle { implicitWidth: 7; implicitHeight: 7; radius: 4; color: win.stateColor(win.selected.state) }
+            Status { phase: win.selected.state || "idle" }
             Minor { text: backend.busy ? qsTr("Working…") : win.stateLabel(win.selected.state) }
+            Minor {
+                visible: win.live
+                text: win.selected.tier ? (win.selected.attempt === "2" ? "↻  " : "") + win.selected.model + "  ·  " + win.selected.tier : win.name(win.selected.agent)
+                Layout.maximumWidth: win.width*0.27
+            }
             Rectangle { implicitWidth: 1; implicitHeight: 14; color: win.line }
             Glyph { name: "commit"; ink: win.muted; size: 16; visible: win.git }
             Minor { text: (win.selected.head || "").substring(0,8); font.family: "monospace" }
             Minor { Layout.fillWidth: true; elide: Text.ElideMiddle; text: win.selected.path || "" }
-            ActionButton { symbol: "refresh"; ink: win.muted; visible: win.project; onClicked: { backend.refresh(); if (win.showDiff) backend.diff() } }
-            ActionButton { symbol: "keys"; ink: win.muted; text: qsTr("Shortcuts"); hint: "F1"; size: win.base; onClicked: help.open() }
+            ActionButton { symbol: "refresh"; text: qsTr("Refresh"); iconOnly: true; shortcutHint: "Ctrl+R"; ink: win.muted; visible: win.project; onClicked: { backend.refresh(); if (win.showDiff) backend.diff() } }
+            ActionButton { symbol: "keys"; ink: win.muted; text: qsTr("Shortcuts"); shortcutHint: "F1"; size: win.base; onClicked: help.open() }
         }
     }
 
@@ -557,8 +657,8 @@ ApplicationWindow {
         width: Math.min(win.width-48,460)
         padding: 24
         Material.roundedScale: theme.radius
-        background: Rectangle { color: theme.background; border.color: win.line; radius: theme.radius }
-        Overlay.modal: Rectangle { color: "#88000000" }
+        background: Rectangle { color: win.bg; border.color: win.edge; radius: theme.radius }
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, theme.light ? 0.25 : 0.46) }
         onClosed: win.focusView()
     }
     Sheet {
@@ -591,7 +691,7 @@ ApplicationWindow {
             LayoutMirroring.enabled: win.rtl
             LayoutMirroring.childrenInherit: true
             spacing: win.height < 620 ? 6 : 11
-            Caption { text: createBox.worker ? qsTr("Dispatch a worker") : qsTr("New worktree"); font.pixelSize: win.base+9; font.weight: Font.DemiBold }
+            Caption { text: createBox.worker ? qsTr("Dispatch a worker") : qsTr("New worktree"); font.pixelSize: win.base+7; font.weight: Font.DemiBold }
             Minor { Layout.fillWidth: true; text: win.folder ? qsTr("Edits are made directly in this folder.") : createBox.here ? qsTr("Run in %1").arg(win.branch(win.selected)) : qsTr("Branch from %1 at %2").arg(win.branch(win.selected)).arg((win.selected.head || "").substring(0,8)) }
             CheckBox {
                 id: useCurrent
@@ -605,15 +705,15 @@ ApplicationWindow {
                 placeholderTextColor: win.muted
                 font.pixelSize: win.base+2
                 leftPadding: 12; rightPadding: 12
-                selectionColor: theme.accent
-                selectedTextColor: theme.accentForeground
+                selectionColor: theme.emphasis
+                selectedTextColor: win.bg
                 objectName: "branchField"
                 Layout.fillWidth: true
                 visible: !createBox.here
                 implicitHeight: 44
                 topPadding: 10; bottomPadding: 10
                 horizontalAlignment: win.rtl ? Text.AlignRight : Text.AlignLeft
-                background: Rectangle { color: win.panel; radius: theme.radius; border.color: branchField.activeFocus ? theme.accent : win.line }
+                background: Rectangle { color: win.panel; radius: theme.radius; border.color: branchField.activeFocus ? win.focusRing : win.edge }
                 placeholderText: createBox.split ? qsTr("Branch prefix") : qsTr("New branch name")
                 enabled: !backend.busy
                 onAccepted: createBox.worker ? taskField.forceActiveFocus() : createBox.submit()
@@ -622,18 +722,24 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.preferredHeight: win.height>600 ? 114 : 72
                 visible: createBox.worker
+                clip: true
+                background: Rectangle {
+                    color: win.panel
+                    radius: theme.radius
+                    border.color: taskField.activeFocus ? win.focusRing : win.edge
+                }
                 Basic.TextArea {
                     id: taskField
                     padding: 12
                     color: win.fg
                     placeholderTextColor: win.muted
-                    selectionColor: theme.accent
-                    selectedTextColor: theme.accentForeground
+                    selectionColor: theme.emphasis
+                    selectedTextColor: win.bg
                     font.pixelSize: win.base+2
                     objectName: "taskField"
                     enabled: !backend.busy
                     wrapMode: TextEdit.Wrap
-                    background: Rectangle { color: win.panel; radius: theme.radius; border.color: taskField.activeFocus ? theme.accent : win.line }
+                    background: null
                     placeholderText: qsTr("Describe the worker’s task")
                     Keys.onReturnPressed: event => {
                         if (event.modifiers & Qt.ControlModifier) createBox.submit()
@@ -653,7 +759,7 @@ ApplicationWindow {
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
                 visible: createBox.worker
-                color: createBox.plan.error ? theme.colors.red : win.muted
+                color: createBox.plan.error ? win.warning : win.muted
                 text: {
                     const plan = createBox.plan
                     if (!win.provider) return qsTr("Install a supported agent to get started.")
@@ -665,7 +771,7 @@ ApplicationWindow {
                     return plan.retry ? summary + "\n" + qsTr("One retry on failure with %1").arg(plan.retry) : summary
                 }
             }
-            Caption { visible: !!backend.error; Layout.fillWidth: true; wrapMode: Text.Wrap; maximumLineCount: 3; text: backend.error; color: theme.colors.red; font.pixelSize: win.base }
+            Caption { visible: !!backend.error; Layout.fillWidth: true; wrapMode: Text.Wrap; maximumLineCount: 3; text: backend.error; color: win.warning; font.pixelSize: win.base }
             RowLayout {
                 Spacer {}
                 ActionButton { text: qsTr("Cancel"); enabled: !backend.busy; onClicked: createBox.close() }
@@ -693,7 +799,7 @@ ApplicationWindow {
             RowLayout {
                 Spacer {}
                 ActionButton { text: qsTr("Cancel"); onClicked: confirmBox.close() }
-                ActionButton { text: qsTr("Close session"); surface: true; ink: theme.colors.red; onClicked: { confirmBox.close(); backend.stop() } }
+                ActionButton { text: qsTr("Close session"); surface: true; ink: win.warning; onClicked: { confirmBox.close(); backend.stop() } }
             }
         }
     }
@@ -709,7 +815,7 @@ ApplicationWindow {
             RowLayout {
                 Caption { text: qsTr("Shortcuts"); font.weight: Font.DemiBold; font.pixelSize: win.base+8 }
                 Spacer {}
-                ActionButton { symbol: "close"; onClicked: help.close() }
+                ActionButton { symbol: "close"; iconOnly: true; text: qsTr("Close"); onClicked: help.close() }
             }
             Repeater {
                 model: [
@@ -724,7 +830,7 @@ ApplicationWindow {
                 delegate: RowLayout {
                     required property var modelData
                     Caption { text: modelData[0]; Layout.fillWidth: true }
-                    Minor { text: modelData[1]; font.family: "monospace"; color: theme.accent }
+                    Minor { text: modelData[1]; font.family: "monospace"; color: theme.emphasis }
                 }
             }
         }

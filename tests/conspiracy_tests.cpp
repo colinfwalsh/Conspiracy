@@ -177,6 +177,8 @@ private slots:
         Theme theme(dir.path());
         QCOMPARE(theme.accent(), QColor("#FFD60A"));
         QCOMPARE(theme.accentForeground(), QColor("black"));
+        QVERIFY(theme.emphasis().saturation() < 40);
+        QVERIFY(qGray(theme.emphasis().rgb()) > qGray(theme.background().rgb()) + 120);
         QVERIFY(!theme.light());
         QCOMPARE(theme.radius(), 0);
     }
@@ -194,10 +196,19 @@ private slots:
         Theme theme(dir.path());
         QCOMPARE(theme.accent(), QColor("#112233"));
         QCOMPARE(theme.accentForeground(), QColor("white"));
+        QVERIFY(qGray(theme.emphasis().rgb()) < qGray(theme.background().rgb()) - 120);
         QCOMPARE(theme.background(), QColor("#fafafa"));
         QCOMPARE(theme.foreground(), QColor("#202020"));
         QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#aa0000"));
         QVERIFY(theme.light());
+    }
+
+    void controlsKeepContrastWhenTintingWouldHurtReadability() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.filePath("theme/colors.toml"), "background = #ffffff\nforeground = #707070\nblue = #ddeeff\n"));
+        Theme theme(dir.path());
+        QCOMPARE(theme.emphasis(), theme.foreground());
     }
 
     void themeAsksHyprlandAgainOnlyWhenItReloads() {
@@ -417,6 +428,16 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(window));
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *picker = item(window->contentItem(), "parentPicker");
+        auto *parentMenu = window->findChild<QObject *>("parentMenu");
+        QVERIFY(picker && parentMenu);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          picker->mapToScene(picker->boundingRect().center()).toPoint());
+        QTRY_VERIFY(parentMenu->property("opened").toBool());
+        QCOMPARE(parentMenu->property("count").toInt(), backend.providers().size());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!parentMenu->property("visible").toBool());
 
         auto *help = window->findChild<QObject *>("help");
         QVERIFY(help);

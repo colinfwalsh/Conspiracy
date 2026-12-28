@@ -8,6 +8,7 @@
   "Choose a directory to get started.": "اختر مجلدًا للبدء.",
   "Choosing a model locally…": "جارٍ اختيار نموذج محليًا…",
   "Clear": "مسح",
+  "Close": "إغلاق",
   "Close session": "إغلاق الجلسة",
   "Close this session?": "هل تريد إغلاق هذه الجلسة؟",
   "Close window": "إغلاق النافذة",
@@ -30,7 +31,7 @@
   "Folders": "المجلدات",
   "Idle": "خامل",
   "Install a supported agent to get started.": "ثبّت وكيلًا مدعومًا للبدء.",
-  "Launch %1": "تشغيل %1",
+  "Launch": "تشغيل",
   "Laya previews the model locally. Use a list with file paths for parallel tasks.": "يعرض Laya النموذج محليًا. استخدم قائمة بمسارات الملفات للمهام المتوازية.",
   "Local folder": "مجلد محلي",
   "Missing": "مفقود",
@@ -50,7 +51,7 @@
   "Refresh": "تحديث",
   "Run in %1": "تشغيل في %1",
   "Running": "قيد التشغيل",
-  "SESSION": "الجلسة",
+  "Session": "الجلسة",
   "Session disconnected": "انقطع الاتصال بالجلسة",
   "Shortcuts": "الاختصارات",
   "Start an agent": "تشغيل وكيل",
@@ -63,6 +64,6 @@
   "This stops the agent and clears its terminal history. Your files stay in place.": "سيؤدي هذا إلى إيقاف الوكيل ومسح سجل الطرفية. ستبقى ملفاتك في مكانها.",
   "Toggle changes": "عرض التغييرات أو إخفاؤها",
   "Use the selected worktree": "استخدام شجرة العمل المحددة",
-  "WORKTREES": "أشجار العمل",
-  "Working…": "جارٍ العمل…"
+  "Working…": "جارٍ العمل…",
+  "Worktrees": "أشجار العمل"
 }

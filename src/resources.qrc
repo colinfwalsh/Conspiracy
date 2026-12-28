@@ -2,7 +2,7 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file>Glyph.qml</file>
-        <file>NetworkMark.qml</file>
+        <file>SessionMark.qml</file>
         <file alias="conspiracy.svg">../share/conspiracy.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

@@ -186,6 +186,18 @@ QColor Theme::accentForeground() const {
     return luminance(accent()) > .179 ? QColor("black") : QColor("white");
 }
 
+// A small amount of the theme's blue gives primary controls a cool tint.
+// Keep full foreground contrast on themes with a narrower tonal range.
+QColor Theme::emphasis() const {
+    const auto fg = foreground(), bg = background(), blue = color("blue");
+    const auto blend = [](int f, int b, int tint) { return (72 * f + 12 * b + 16 * tint) / 100; };
+    const QColor result(blend(fg.red(), bg.red(), blue.red()), blend(fg.green(), bg.green(), blue.green()),
+                        blend(fg.blue(), bg.blue(), blue.blue()));
+    const double a = luminance(result), b = luminance(bg);
+    const double contrast = (qMax(a, b) + 0.05) / (qMin(a, b) + 0.05);
+    return contrast >= 4.5 ? result : fg;
+}
+
 void Theme::reload() {
     const auto paths = m_watcher.files() + m_watcher.directories();
     if (!paths.isEmpty())

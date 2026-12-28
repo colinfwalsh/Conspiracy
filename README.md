@@ -6,7 +6,7 @@ Conspiracy is a keyboard-driven agent navigator for Omarchy. Select a folder or 
 
 ## First run
 
-Open **Conspiracy** in the Omarchy launcher or run `conspire open /path/to/folder`. The current directory is the default. Use **Ctrl+O** to choose another. Pick a harness and press **Enter**. Each directory gets one Conspiracy session. Returning to it reattaches to that session.
+Open **Conspiracy** in the Omarchy launcher or run `conspire open /path/to/folder`. The current directory is the default. Use **Ctrl+O** to choose another. Pick a harness on the [launch screen](docs/launch.png) and press **Enter**. Each directory gets one Conspiracy session. Returning to it reattaches to that session.
 
 In a regular directory, **Ctrl+D** runs a worker directly against your files. Conspiracy leaves the directory’s Git setup alone. This also works for a subdirectory inside a larger checkout. Stop or clear the existing session before launching another there.
 

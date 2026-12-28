@@ -8,6 +8,7 @@
   "Choose a directory to get started.": "Choose a directory to get started.",
   "Choosing a model locally…": "Choosing a model locally…",
   "Clear": "Clear",
+  "Close": "Close",
   "Close session": "Close session",
   "Close this session?": "Close this session?",
   "Close window": "Close window",
@@ -30,7 +31,7 @@
   "Folders": "Folders",
   "Idle": "Idle",
   "Install a supported agent to get started.": "Install a supported agent to get started.",
-  "Launch %1": "Launch %1",
+  "Launch": "Launch",
   "Laya previews the model locally. Use a list with file paths for parallel tasks.": "Laya previews the model locally. Use a list with file paths for parallel tasks.",
   "Local folder": "Local folder",
   "Missing": "Missing",
@@ -50,7 +51,7 @@
   "Refresh": "Refresh",
   "Run in %1": "Run in %1",
   "Running": "Running",
-  "SESSION": "SESSION",
+  "Session": "Session",
   "Session disconnected": "Session disconnected",
   "Shortcuts": "Shortcuts",
   "Start an agent": "Start an agent",
@@ -63,6 +64,6 @@
   "This stops the agent and clears its terminal history. Your files stay in place.": "This stops the agent and clears its terminal history. Your files stay in place.",
   "Toggle changes": "Toggle changes",
   "Use the selected worktree": "Use the selected worktree",
-  "WORKTREES": "WORKTREES",
-  "Working…": "Working…"
+  "Working…": "Working…",
+  "Worktrees": "Worktrees"
 }

@@ -12,6 +12,8 @@ Item {
         logo: "M12 5 L4 18 H20 Z M12 5 V13 L4 18 M12 13 L20 18 M10 4 A2 2 0 1 0 14 4 A2 2 0 1 0 10 4 M2 19 A2 2 0 1 0 6 19 A2 2 0 1 0 2 19 M18 19 A2 2 0 1 0 22 19 A2 2 0 1 0 18 19",
         branch: "M6 3 V15 M6 15 A3 3 0 1 0 6 21 A3 3 0 1 0 6 15 M18 3 A3 3 0 1 0 18 9 A3 3 0 1 0 18 3 M18 9 Q18 14 13 14 Q9 14 8 16",
         folder: "M3 5 Q3 4 5 4 H9 L12 7 H20 Q21 7 21 9 V18 Q21 20 19 20 H5 Q3 20 3 18 Z",
+        check: "M4 12 L10 18 L20 6",
+        failed: "M12 3 A9 9 0 1 1 12 21 A9 9 0 1 1 12 3 M12 8 V13 M12 16 V16.1",
         plus: "M5 12 H19 M12 5 V19",
         search: "M3 10 A7 7 0 1 0 17 10 A7 7 0 1 0 3 10 M15 15 L21 21",
         terminal: "M4 5 L11 12 L4 19 M13 19 H21",
@@ -35,7 +37,7 @@ Item {
         ShapePath {
             fillColor: "transparent"
             strokeColor: root.ink
-            strokeWidth: 1.8
+            strokeWidth: 1.65
             capStyle: ShapePath.RoundCap
             joinStyle: ShapePath.RoundJoin
             PathSvg { path: root.paths[root.name] || "" }
