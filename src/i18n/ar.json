@@ -1,5 +1,6 @@
 {
   "Agent": "الوكيل",
+  "At a usage limit, another provider can continue with a summary.": "عند بلوغ حد الاستخدام يمكن لمزوّد آخر المتابعة بملخّص.",
   "Automatic": "تلقائي",
   "Branch from %1 at %2": "إنشاء فرع من %1 عند %2",
   "Branch prefix": "بادئة الفرع",

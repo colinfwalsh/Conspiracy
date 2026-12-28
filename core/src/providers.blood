@@ -38,7 +38,7 @@ priv fn catalog_profiles() -> Vec<Profile> needs { std.sys.Env, std.sys.Fs } fai
         Profile { name: "codex", harness: "codex", fast: "gpt-6-luna", standard: "gpt-6.2-sol", deep: "gpt-6.3-astra", automatic: true },
         Profile { name: "claude", harness: "claude", fast: "haiku", standard: "sonnet", deep: "opus", automatic: true },
         Profile { name: "agy", harness: "agy", fast: "gemini-4-neon-low", standard: "gemini-4-neon-medium", deep: "gemini-4-carbon-high", automatic: true },
-        Profile { name: "ollama", harness: "opencode", fast: "", standard: "", deep: "", automatic: true },
+        Profile { name: "ollama", harness: "opencode", usage: "ollama", fast: "", standard: "", deep: "", automatic: true },
         Profile { name: "opencode", harness: "opencode", fast: "opencode/deepseek-v4.1-flash-free", standard: "opencode/big-pickle", deep: "opencode/big-pickle" },
         Profile { name: "pi", harness: "pi", fast: "anthropic/claude-haiku-4-5", standard: "anthropic/claude-sonnet-4-6", deep: "anthropic/claude-opus-4-6" }
     ]

@@ -437,7 +437,7 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           picker->mapToScene(picker->boundingRect().center()).toPoint());
         QTRY_VERIFY(parentMenu->property("opened").toBool());
-        QCOMPARE(parentMenu->property("count").toInt(), backend.providers().size());
+        QCOMPARE(parentMenu->property("count").toInt(), backend.providers().size() + 1);
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!parentMenu->property("visible").toBool());
 

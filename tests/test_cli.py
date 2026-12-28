@@ -303,6 +303,225 @@ fi
         self.assertEqual(self.run_cli("wait",job["id"],"5")["tree"]["attempt"],"1")
         self.assertNotIn("retryme",str([file.read_text() for file in (self.base/"state/conspiracy/history").glob("*.json")]))
 
+    def quota_tools(self, body):
+        self.env["CONSPIRACY_AUTO"] = "codex,claude"
+        script(self.base / "bin/codex", body)
+        script(self.base / "bin/claude", r'''
+printf '%s\n' "$@" > continuation
+printf 'replacement ready\n'
+if [[ "$CONSPIRACY_ROLE" = parent ]]; then
+    while IFS= read -r text; do echo "received $text"; done
+fi
+''')
+
+    def test_handoff_preserves_work_and_cools_provider(self):
+        self.quota_tools(r'''
+echo 'Started the parser. Tests are pending.'
+echo 'API_KEY=do-not-transfer-this'
+echo 'important user work' > progress.md
+printf '\033[31mERROR: You have hit your usage limit. Try again later.\033[0m\n' >&2
+exit 1
+''')
+        offer = self.run_cli("route","finish parser")
+        self.assertEqual(offer["fallbacks"],["claude"])
+        job = self.run_cli("spawn","switch","finish parser","auto:codex")
+        result = self.run_cli("wait",job["id"],"8")
+        tree = result["tree"]
+        self.assertEqual((tree["state"],tree["agent"],tree["attempt"]),("done","claude","2"),result)
+        self.assertEqual((tree["previous"],tree["handoff"],tree["tier"]),("codex","extract","standard"))
+        self.assertEqual(tree["path"],job["path"])
+        folder = Path(job["path"])
+        self.assertEqual((folder / "progress.md").read_text().strip(), "important user work")
+        prompt = (folder / "continuation").read_text()
+        self.assertIn("finish parser",prompt)
+        self.assertIn("Tests are pending",prompt)
+        self.assertIn("progress.md",prompt)
+        self.assertNotIn("do-not-transfer",prompt)
+        self.assertNotIn("retrying once",result["text"])
+        routed = self.run_cli("route","next job")
+        self.assertEqual(routed["agent"],"claude")
+        self.assertEqual(routed["candidates"][0]["excluded"],"Recent usage limit")
+        self.assertEqual(routed["candidates"][0]["failed"],0)
+        self.assertEqual(self.run_cli("route","next job","codex")["agent"],"codex")
+
+    def test_limit_respects_pins_and_disable_switch(self):
+        self.quota_tools("echo 'API Error: 429 Too Many Requests' >&2\nexit 1\n")
+        for branch,agent in [("pinned","codex"),("disabled","auto")]:
+            if branch=="disabled":
+                self.env.update(CONSPIRACY_FAILOVER="0", CONSPIRACY_AUTO="codex,claude")
+                for marker in (self.base/"state/conspiracy/limits").glob("*"):
+                    os.utime(marker, (0, 0))
+            job = self.run_cli("spawn",branch,"test",agent)
+            report = self.run_cli("wait",job["id"],"5")
+            tree = report["tree"]
+            self.assertEqual((tree["state"],tree["agent"],tree["attempt"]),("failed","codex","1"),report)
+            self.assertFalse((Path(job["path"])/"continuation").exists())
+
+    def test_interactive_limit_while_provider_stays_open(self):
+        self.quota_tools(r'''
+echo 'ready parent'
+read -r text
+echo "Requested work: $text"
+echo "You've hit your limit · resets 5pm"
+while IFS= read -r line; do echo "stuck $line"; done
+''')
+        self.run_cli("start",self.parent,"auto")
+        self.wait_text("ready parent")
+        self.run_cli("send",self.parent,"finish the parser")
+        self.wait_text("replacement ready")
+        row = self.run_cli("list")["trees"][0]
+        self.assertEqual((row["role"],row["state"],row["agent"],row["previous"]),("parent","running","claude","codex"))
+        self.assertIn("finish the parser",(self.repo / "continuation").read_text())
+        self.run_cli("send",self.parent,"follow-up")
+        self.wait_text("received follow-up")
+        self.run_cli("stop",self.parent)
+
+    def test_blocked_parent_remains_usable_without_an_eligible_replacement(self):
+        self.quota_tools(r'''
+echo "■ You've hit your usage limit. Upgrade or try again tomorrow."
+while IFS= read -r line; do echo "still here $line"; done
+''')
+        cache = self.base/"state/omarchy/agents/usage"
+        cache.mkdir(parents=True)
+        (cache/"claude.json").write_text('{"ready":false}')
+        self.run_cli("start",self.parent,"auto")
+        self.wait_text("no other eligible provider")
+        self.run_cli("send",self.parent,"check")
+        self.wait_text("still here check")
+        self.assertFalse((self.repo / "continuation").exists())
+
+    def test_no_handoff_for_unrelated_output(self):
+        self.quota_tools(r'''
+echo 'Document how to handle HTTP 429 and rate limits.'
+echo '❯ You have hit your usage limit. Try again later.'
+echo '{"code":"insufficient_quota"}'
+echo 'Usage limit reached'
+echo 'complete'
+''')
+        job = self.run_cli("work",self.parent,"write a guide")
+        report = self.run_cli("wait",job["id"],"5")
+        self.assertEqual(report["tree"]["agent"],"codex")
+        self.assertEqual(report["tree"]["state"],"done")
+        self.assertFalse((self.repo / "continuation").exists())
+
+    def test_recheck_full_quota_and_model_override_on_existing_server(self):
+        self.quota_tools(r'''
+echo "{\"limits\":[{\"percent\":1}],\"limitsFetchedAt\":$(date +%s000)}" > "$XDG_STATE_HOME/omarchy/agents/usage/codex.json"
+exit 1
+''')
+        (self.base/"state/omarchy/agents/usage").mkdir(parents=True)
+        self.run_cli("start", self.parent, "pi")
+        self.env["CONSPIRACY_CLAUDE_STANDARD"] = "override-for-fallback"
+        job = self.run_cli("spawn", "full", "finish task", "auto:codex")
+        report = self.run_cli("wait",job["id"],"8")
+        tree = report["tree"]
+        self.assertEqual((tree["previous"],tree["agent"],tree["model"]),
+                         ("codex","claude","override-for-fallback"), report)
+
+    def test_stale_quota_ignored_on_failure(self):
+        self.quota_tools(r'''
+echo '{"limits":[{"percent":1}],"limitsFetchedAt":1234}' > "$XDG_STATE_HOME/omarchy/agents/usage/codex.json"
+exit 1
+''')
+        (self.base/"state/omarchy/agents/usage").mkdir(parents=True)
+        job = self.run_cli("work",self.parent,"design tests","auto:codex")
+        report = self.run_cli("wait",job["id"],"5")
+        self.assertEqual((report["tree"]["state"],report["tree"]["agent"]),("failed","codex"),report)
+        self.assertFalse((self.repo / "continuation").exists())
+
+    def test_multiple_limits_never_loop(self):
+        self.quota_tools('echo "Usage limit reached" >&2\nexit 1\n')
+        script(self.base/"bin/claude", 'echo "Quota exceeded" >&2\nexit 1\n')
+        job = self.run_cli("spawn","blocked","finish task")
+        result = self.run_cli("wait",job["id"],"8")
+        tree = result["tree"]
+        self.assertEqual((tree["state"],tree["agent"],tree["attempt"]),("failed","claude","2"),result)
+
+    def test_handoff_skips_aliases_and_stops_after_two_switches(self):
+        self.quota_tools('echo "Quota exceeded" >&2\nexit 1\n')
+        self.env["CONSPIRACY_AUTO"] = "codex,second,claude,agy,pi"
+        config = self.base/"config/conspiracy/providers.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps([dict(name="second",harness="codex",fast="a",standard="b",deep="c")]))
+        self.assertNotIn("second",self.run_cli("route","finish task","auto:codex")["fallbacks"])
+        script(self.base/"bin/claude", 'echo "Claude usage limit reached" >&2\nexit 1\n')
+        script(self.base/"bin/agy", 'echo "You have exhausted your capacity on this model" >&2\nexit 1\n')
+        job = self.run_cli("work",self.parent,"finish task","auto:codex")
+        report = self.run_cli("wait",job["id"],"8")
+        tree = report["tree"]
+        self.assertEqual((tree["state"],tree["agent"],tree["attempt"]),("failed","agy","3"),report)
+
+    def test_local_summary_and_rechecked_limits(self):
+        prompts = []
+        class Local(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.respond({"models":[{"name":"qwen4:latest"}]})
+
+            def do_POST(self):
+                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/show":
+                    self.respond({"capabilities":["completion","tools"]})
+                elif self.path == "/api/generate":
+                    prompts.append(data)
+                    self.respond({"response":"Local summary: parser ready, verify encoding."})
+                else:
+                    self.send_error(404)
+
+            def respond(self, data):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(data).encode())
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1",0), Local)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.env["CONSPIRACY_OLLAMA_PORT"] = str(server.server_port)
+        self.quota_tools(r'''
+echo 'Read the parser, encoding tests next.'
+echo 'Authorization: Bearer never-forward'
+echo '{"limits":[{"percent":1}]}' > "$XDG_STATE_HOME/omarchy/agents/usage/claude.json"
+echo '{"error":{"code":"insufficient_quota"}}' >&2
+exit 1
+''')
+        self.env["CONSPIRACY_AUTO"] = "codex,claude,agy"
+        (self.base/"state/omarchy/agents/usage").mkdir(parents=True)
+        script(self.base/"bin/agy", 'printf "%s\\n" "$@" > next-agent\n')
+        job = self.run_cli("work",self.parent,"verify the parser")
+        report = self.run_cli("wait",job["id"],"8")
+        self.assertEqual((report["tree"]["agent"],report["tree"]["handoff"]),("agy","ollama"),report)
+        self.assertEqual(len(prompts),1)
+        self.assertEqual(prompts[0]["model"],"qwen4:latest")
+        self.assertIn("encoding tests",prompts[0]["prompt"])
+        self.assertNotIn("never-forward",prompts[0]["prompt"])
+        result = (self.repo / "next-agent").read_text()
+        self.assertIn("Local summary: parser ready",result)
+        self.assertIn("verify the parser",result)
+        self.assertNotIn("never-forward",result)
+        self.assertFalse((self.repo / "continuation").exists())
+
+    def test_failure_can_handoff_after_tier_retry(self):
+        self.quota_tools(r'''
+if [[ "$*" != *astra* ]]; then exit 7; fi
+echo 'You have exceeded your current quota.' >&2
+exit 1
+''')
+        self.env["CONSPIRACY_SUMMARY_MODEL"] = "unavailable"
+        job = self.run_cli("work",self.parent,"implement parser")
+        report = self.run_cli("wait",job["id"],"8")
+        self.assertEqual((report["tree"]["model"],report["tree"]["attempt"]),("opus","3"),report)
+        self.assertEqual(report["tree"]["handoff"],"extract")
+
+    def test_cancel_does_not_handoff(self):
+        self.quota_tools('echo "Rate limit exceeded"\nexit 130\n')
+        job = self.run_cli("work",self.parent,"test")
+        report = self.run_cli("wait",job["id"],"5")
+        self.assertEqual((report["tree"]["exit"],report["tree"]["attempt"]),("130","1"),report)
+        self.assertFalse((self.repo / "continuation").exists())
+
     def test_local_ollama(self):
         class Ollama(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):

@@ -21,6 +21,8 @@ Usage: conspire [--repo PATH] [--json] COMMAND
   setup-laya                   Install the offline CPU classifier
   mcp [--control ID]           Serve MCP on stdio (read-only by default)
 AGENT is auto, codex, claude, agy, pi, opencode, ollama or a profile. Commands emit JSON by default.
+Workers default to auto. Use start ID auto for an interactive session with usage-limit handoffs.
+Use auto:codex to start with Codex and allow handoffs, or codex to pin it.
 "#
 
 priv fn required(args: Vec<str>, i: u64) -> str fails { Problem } {
@@ -161,12 +163,18 @@ priv fn cli() needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, s
         break
     }
     let h = host()?
-    if (args.get(i) ?? "") == "_worker" {
+    let action = args.get(i) ?? ""
+    if action == "_supervise" || action == "_replacement" {
         let raw = required(args, i+1)?
         let plan = std.json.decode<Route>(raw) catch {
             std.json.Bad { .. } => fail Problem { message: "Invalid worker plan" }
         }
-        std.sys.Process.exit(supervise(h, plan, required(args, i+2)?)?)
+        if action == "_replacement" {
+            let result = std.json.encode(replacement(h, plan)?)
+            std.sys.Stdio.write_out("$result\n")?
+            return
+        }
+        std.sys.Process.exit(supervise(h, plan, args.get(i+2) ?? "")?)
         return
     }
     if (args.get(i) ?? "") == "mcp" { return serve(h, repo, args.slice(i, args.len()))? }

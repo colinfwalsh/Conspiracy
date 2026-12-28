@@ -18,6 +18,7 @@ priv struct Quota {
     active: bool = true
     used: i64 = -1
     threshold: i64 = 95
+    cooling: bool = false
 }
 
 @derive(std.Json)
@@ -48,6 +49,9 @@ priv struct Route {
     source: str = "interactive"
     retry: str = ""
     next_tier: str = ""
+    usage: str = ""
+    account: str = ""
+    fallbacks: Vec<str> = []
     home: str = ""
     port: str = ""
     context: Context = Context {}
@@ -153,14 +157,38 @@ priv fn fit(profile: Profile, kind: Class, first: str) -> i64 {
 priv fn route(h: Host, repo: str, task: str, name: str) -> Route needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
     let worker = !task.is_empty()
     let profiles = catalog_profiles()?
-    let first = preferred()
+    let automatic = name == "auto" || (worker && name.is_empty()) || name.starts_with("auto:")
     let pin = match name {
+        "auto" => ""
         "antigravity" => "agy"
         "local" => "ollama"
-        "auto" | "" => if worker { "" } else { provider_names()?.get(0) ?? "" }
-        _ => name.clone()
+        "" => if worker { "" } else { provider_names()?.get(0) ?? "" }
+        _ => if name.starts_with("auto:") { name[5..].clone() } else { name.clone() }
     }
     let kind = classify(h, task)?
+    choose_route(h, repo, task, profiles, kind, pin, automatic)?
+}
+
+// Only reconsider profiles allowed when the operator launched this session.
+// Every handoff drops the exhausted provider, including its model aliases.
+priv fn replacement(h: Host, previous: Route) -> Route needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let pool: Vec<Profile> = []
+    for profile in move catalog_profiles()? {
+        if previous.fallbacks.contains(profile.name) && profile.usage != previous.usage {
+            pool.push(move profile)
+        }
+    }
+    let kind = Class { tier: previous.tier.clone(), category: previous.category.clone() }
+    let next = choose_route(h, ".", "", pool, kind, "", true)?
+    next.context = Context {}
+    next.candidates = []
+    next
+}
+
+priv fn choose_route(h: Host, repo: str, task: str, profiles: Vec<Profile>, classification: Class, pin: str, automatic: bool) -> Route needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let first = preferred()
+    let kind = classification.clone()
+    let worker = !kind.tier.is_empty()
     let port = ""
     for profile in profiles {
         if profile.name == "ollama" && (pin == "ollama" || (pin.is_empty() && profile.automatic)) {
@@ -177,10 +205,10 @@ priv fn route(h: Host, repo: str, task: str, name: str) -> Route needs { std.sys
     if !context.parts.is_empty() && trees(repo)?[0].folder { context.parts = [] }
     let best = Route { context, tier: kind.tier.clone(), category: kind.category.clone() }
     let high: i64 = -10000
-    let failure = "No eligible provider for '$name'. Run conspire providers."
+    let failure = "No eligible provider for this session. Run conspire providers."
     for profile in profiles {
         if !pin.is_empty() && profile.name != pin { continue }
-        if pin.is_empty() && !profile.automatic { continue }
+        if automatic && !profile.automatic { continue }
         let local = profile.name == "ollama"
         let q = quota(data.quotas, profile)
         let model = model_for(profile, kind.tier)
@@ -188,14 +216,16 @@ priv fn route(h: Host, repo: str, task: str, name: str) -> Route needs { std.sys
         if local {
             model = local_model(model, data.local)
             if model.is_empty() { excluded = "No matching local Ollama tool model on port $port" }
-        } else if !q.ready && (pin.is_empty() || !profile.account.is_empty()) {
+        } else if !q.ready && (automatic || !profile.account.is_empty()) {
             excluded = "Account unavailable"
-        } else if pin.is_empty() && q.used >= q.threshold {
+        } else if automatic && q.cooling {
+            excluded = "Recent usage limit"
+        } else if automatic && q.used >= q.threshold {
             excluded = "Usage threshold reached"
         }
         if !worker && !local && profile.name == profile.harness { model = "" }
         let prior = history(record_path(h, profile.harness, model, kind.category))
-        let score = fit(profile, kind, first)
+        let score = if worker { fit(profile, kind, first) } else if profile.name == first { 80 } else { 0 }
         score += 40 * (prior.passed - prior.failed) / (prior.passed + prior.failed + 1)
         if !local && q.used >= 0 { score -= q.used * q.used / 120 }
         best.candidates.push(Candidate { agent: profile.name.clone(), model: model.clone(), score, used: if local { -1 } else { q.used }, passed: prior.passed, failed: prior.failed, excluded: excluded.clone() })
@@ -206,6 +236,8 @@ priv fn route(h: Host, repo: str, task: str, name: str) -> Route needs { std.sys
         if score <= high { continue }
         high = score
         best.agent = profile.name.clone()
+        best.usage = profile.usage.clone()
+        best.account = q.account.clone()
         best.harness = profile.harness.clone()
         best.model = model.clone()
         best.home = if profile.account.is_empty() { "" } else { q.home.clone() }
@@ -222,5 +254,12 @@ priv fn route(h: Host, repo: str, task: str, name: str) -> Route needs { std.sys
         }
     }
     if best.agent.is_empty() { fail Problem { message: failure } }
+    if automatic && best.agent != "ollama" && env("CONSPIRACY_RETRY","1") != "0" && env("CONSPIRACY_FAILOVER","1") != "0" {
+        for profile in profiles {
+            if profile.automatic && profile.usage != best.usage {
+                best.fallbacks.push(profile.name.clone())
+            }
+        }
+    }
     best
 }

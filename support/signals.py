@@ -1,6 +1,7 @@
 """Bounded adapters for Omarchy's local usage cache, project files and Ollama."""
 import datetime
 import http.client
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -93,6 +94,20 @@ def peak(entry, record):
     return max(values, default=-1)
 
 
+def limit_marker(name, account):
+    key = hashlib.sha256((name + "/" + account).encode()).hexdigest()
+    return STATE.parents[1] / "conspiracy" / "limits" / key
+
+
+def cooling(name, account):
+    # A live notice can precede the desktop collector by several minutes.
+    try:
+        age = time.time() - limit_marker(name, account).stat().st_mtime
+        return 0 <= age < 900
+    except OSError:
+        return False
+
+
 def quotas(names):
     for name in sorted(set(names)):
         if not re.fullmatch("[a-z0-9-]+", name):
@@ -114,11 +129,13 @@ def quotas(names):
                     info = next((a for a in record.get("accounts") or [] if a.get("id") == key), {})
                     used = peak({**account, "stale": info.get("stale")}, record)
                     yield dict(name=name, account=key, active=account["active"], ready=account["signedIn"],
-                               home=account["home"], used=used, threshold=group["threshold"])
+                               home=account["home"], used=used, threshold=group["threshold"],
+                               cooling=cooling(name, key))
                 continue
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError, AttributeError):
                 pass
-        yield dict(name=name, account="", active=True, ready=ready, home="", used=peak(record, record), threshold=95)
+        yield dict(name=name, account="", active=True, ready=ready, home="", used=peak(record, record),
+                   threshold=95, cooling=cooling(name, ""))
 
 
 def ollama(port):

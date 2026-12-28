@@ -45,7 +45,7 @@ ApplicationWindow {
     readonly property string currentId: selected.id || ""
     property bool showDiff: false
     property string parentChoice: ""
-    readonly property string provider: backend.providers.includes(parentChoice) ? parentChoice : backend.providers[0] || ""
+    readonly property string provider: parentChoice === "auto" || backend.providers.includes(parentChoice) ? parentChoice : backend.providers[0] || ""
     property string workerChoice: "auto"
     property string query: ""
     readonly property var visibleTrees: backend.trees.filter(t => !query || (branch(t)+" "+t.agent+" "+t.model).toLowerCase().includes(query))
@@ -249,7 +249,7 @@ ApplicationWindow {
             y: picker.height+4
             width: picker.width
             Instantiator {
-                model: picker.worker ? ["auto"].concat(Array.from(backend.providers)) : backend.providers
+                model: ["auto"].concat(Array.from(backend.providers))
                 delegate: Choice {
                     required property string modelData
                     text: win.name(modelData)
@@ -586,6 +586,7 @@ ApplicationWindow {
                             font.pixelSize: win.base+1
                             text: !win.project ? qsTr("Choose a directory to get started.") :
                                   !win.provider ? qsTr("Install a supported agent to get started.") :
+                                  win.provider === "auto" ? qsTr("At a usage limit, another provider can continue with a summary.") :
                                   qsTr("The session stays active when you close this window.")
                         }
                         RowLayout {
@@ -638,7 +639,11 @@ ApplicationWindow {
             Minor { text: backend.busy ? qsTr("Working…") : win.stateLabel(win.selected.state) }
             Minor {
                 visible: win.live
-                text: win.selected.tier ? (win.selected.attempt === "2" ? "↻  " : "") + win.selected.model + "  ·  " + win.selected.tier : win.name(win.selected.agent)
+                text: {
+                    const tree = win.selected
+                    if (tree.previous) return win.name(tree.previous) + " → " + win.name(tree.agent) + (tree.model ? "  ·  " + tree.model : "")
+                    return tree.tier ? (tree.attempt === "2" ? "↻  " : "") + tree.model + "  ·  " + tree.tier : win.name(tree.agent)
+                }
                 Layout.maximumWidth: win.width*0.27
             }
             Rectangle { implicitWidth: 1; implicitHeight: 14; color: win.line }
@@ -679,7 +684,8 @@ ApplicationWindow {
         closePolicy: backend.busy ? Popup.NoAutoClose : Popup.CloseOnEscape
         function submit() {
             if (!submitButton.enabled) return
-            backend.create(here ? "" : branchName, worker ? taskField.text : "", split ? win.workerChoice : plan.agent || win.workerChoice, split)
+            const agent = worker && !split && win.workerChoice === "auto" ? "auto:" + plan.agent : win.workerChoice
+            backend.create(here ? "" : branchName, worker ? taskField.text : "", agent, split)
         }
         onAboutToShow: backend.report("")
         onOpened: { if (here) taskField.forceActiveFocus(); else branchField.forceActiveFocus() }
@@ -765,7 +771,7 @@ ApplicationWindow {
             Minor {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                maximumLineCount: 2
+                maximumLineCount: 3
                 visible: createBox.worker
                 color: createBox.plan.error ? win.warning : win.muted
                 text: {
@@ -776,7 +782,9 @@ ApplicationWindow {
                     if (createBox.split) return qsTr("Each task is routed separately using %1.").arg(win.name(win.workerChoice))
                     if (!plan.agent) return qsTr("Choosing a model locally…")
                     const summary = win.name(plan.agent) + "  ·  " + plan.model + "  ·  " + plan.tier
-                    return plan.retry ? summary + "\n" + qsTr("One retry on failure with %1").arg(plan.retry) : summary
+                    const retry = plan.retry ? "\n" + qsTr("One retry on failure with %1").arg(plan.retry) : ""
+                    const handoff = plan.fallbacks.length ? "\n" + qsTr("At a usage limit, another provider can continue with a summary.") : ""
+                    return summary + retry + handoff
                 }
             }
             Caption { visible: !!backend.error; Layout.fillWidth: true; wrapMode: Text.Wrap; maximumLineCount: 3; text: backend.error; color: win.warning; font.pixelSize: win.base }

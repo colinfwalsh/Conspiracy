@@ -66,15 +66,36 @@ conspire route 'Add tests for the parser' agy
 conspire route 'Review these changes' ollama
 ```
 
-`route` previews a decision without launching a model for the task. Check `agent`, `harness`, `model`, `tier` and `retry`. Each entry in `candidates` includes a score, percentage used (−1 when unknown), previous successes and failures, and any reason for exclusion. Model availability and sign-in depend on the harness. The preview in **Ctrl+D** runs after a short typing pause.
+`route` previews a decision without launching a model for the task. Check `agent`, `harness`, `model`, `tier`, `retry` and `fallbacks`. Each entry in `candidates` includes a score, percentage used (−1 when unknown), previous successes and failures, and any reason for exclusion. Model availability and sign-in depend on the harness. The preview in **Ctrl+D** runs after a short typing pause.
 
 1. Laya classifies the prompt by difficulty and type of work. Put important requirements first because its English encoder has a 512-token context.
 2. Conspiracy examines up to 32 referenced files inside the selected directory, reading at most 32 KiB each. File counts, size, import counts and build manifests can raise the tier. This analysis stays local. A worker gets the full task and can inspect its own working directory.
 3. Automatic mode favors local Ollama for fast jobs, Codex for implementation, Claude for design and writing, and Antigravity for testing. Omarchy’s preferred agent gets a small bonus. These are initial preferences. Fresh usage limits and local results can change the winner.
-4. The highest eligible score wins. A named profile pins the provider and overrides usage preferences. For one worker, the desktop pins the profile shown in the preview. Parallel tasks are routed independently.
+4. The highest eligible score wins. A named profile pins the provider and overrides usage preferences. For one automatic worker, the desktop starts with the previewed profile if it is still eligible. Parallel tasks are routed independently.
 5. Workers record exit outcomes by harness, model and category under `$XDG_STATE_HOME/conspiracy/history`. The counters lose weight over time as more runs complete. They store no prompts. A zero exit does not establish that the patch is correct.
 
-A failed worker may retry **once** in the same checkout with the next distinct tier on its profile. Partial edits remain. Exit 2, signals and exits of 125 or higher stop immediately. Ollama and deep-tier workers get one attempt. See `attempt` in `list`, or set `CONSPIRACY_RETRY=0` to avoid the additional run and possible cost.
+On an ordinary failure, a worker can retry **once** in the same checkout with the next distinct tier on its profile. Partial edits remain. Ollama, deep-tier workers, exit 2, signals and exits of 125 or higher skip this retry. Set `CONSPIRACY_RETRY=0` to disable both retries and handoffs.
+
+### Continuing at a usage limit
+
+Workers default to **Automatic**. For an interactive parent, choose **Automatic** before launch to enable handoffs. A named profile pins the session to that profile. Sessions started on Ollama always stay local.
+
+```sh
+# Start a parent with automatic provider selection
+conspire start "$id" auto
+
+# Start a worker on Codex and allow Claude to take over
+CONSPIRACY_AUTO=codex,claude conspire work "$id" 'Finish the parser tests' auto:codex
+
+# Allow initial routing and same-profile retries only
+CONSPIRACY_FAILOVER=0 conspire open .
+```
+
+Conspiracy watches for provider limit messages and checks Omarchy usage when a harness exits with an error. Detection depends on the harness output. When a limit is detected, the router rechecks the original pool of alternatives in `fallbacks`. It skips exhausted providers and their aliases, preserves the worker’s task category and current tier, and allows up to two switches in the same terminal and directory. A local 15-minute cooldown keeps recently exhausted accounts out of automatic selection. If no eligible replacement is available, a blocked interactive session stays open while its harness is still running.
+
+The next provider receives the worker’s original task, brief notes from visible terminal output and, in Git, a short list of changed files. Interactive sessions rely on the visible conversation. Private model context is unavailable. Conspiracy keeps a bounded buffer in memory and filters common credential patterns from notes. **Other sensitive text may still be shared** and the original worker task is passed verbatim. Pin a provider or restrict `CONSPIRACY_AUTO` to trusted profiles. A switch may use another subscription.
+
+By default, an already loaded local Ollama model can write the summary. To use a specific installed model, run `CONSPIRACY_SUMMARY_MODEL=qwen4 conspire open .`. If summarization fails or is disabled with `CONSPIRACY_SUMMARY_MODEL=off`, Conspiracy uses short excerpts. The navigator shows the transition. In `list`, `read` or `wait`, check `previous`, `agent`, `model`, `attempt` and `handoff` (`ollama` or `extract`).
 
 ### Models and harnesses
 
@@ -186,6 +207,7 @@ The third tool, `send`, only accepts one line for a running parent at the design
 
 - [Blood core](core/src) owns the public CLI, Git discovery and creation, session lifecycle, batch dispatch, routing policy, event waits and MCP. Machine-readable commands run without Qt or a display.
 - [Qt Quick client](src) runs the same CLI asynchronously. A single libvterm view connects to the selected tmux client through a PTY. Switching worktrees closes only that client. The dedicated tmux server uses its own configuration and socket.
+- [Terminal adapter](support/handoff.py) forwards interactive input and output, recognizes quota messages and prepares handoff notes. The Blood router selects the replacement.
 - [Laya adapter](support/classify.py) hosts the Python inference SDK locally. The private Unix socket carries classification requests. No model server is needed at desktop startup.
 - Worktrees and inference files live under `$XDG_DATA_HOME/conspiracy` (default `~/.local/share/conspiracy`). State notifications use `$XDG_STATE_HOME/conspiracy`. Preserve the worktrees when cleaning up model files.
 - Run `bin/test` for Blood tests, Git and tmux integration tests, and offscreen keyboard tests on the real window. The automated suite uses fixture agents and a fixture classifier. Run `conspire route` after model installation to check real inference. Set `CONSPIRACY_PROFILE=1 QT_FORCE_STDERR_LOGGING=1` when opening the app to log first-frame time.

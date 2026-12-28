@@ -30,7 +30,7 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/conspire
   DEPENDS core/package.blood ${blood_sources}
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/core VERBATIM)
 add_custom_target(orchestrator ALL DEPENDS ${CMAKE_BINARY_DIR}/conspire)
-foreach(asset classify.py signals.py tmux.conf)
+foreach(asset classify.py handoff.py signals.py tmux.conf)
   configure_file(support/${asset} support/${asset} COPYONLY)
 endforeach()
 configure_file(bin/setup-laya support/setup-laya COPYONLY)
@@ -54,7 +54,8 @@ install(FILES share/conspiracy.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hi
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/conspiracy)
 
 install(PROGRAMS ${CMAKE_BINARY_DIR}/conspire DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY ${CMAKE_BINARY_DIR}/support/ DESTINATION lib/conspiracy USE_SOURCE_PERMISSIONS)
+install(DIRECTORY ${CMAKE_BINARY_DIR}/support/ DESTINATION lib/conspiracy USE_SOURCE_PERMISSIONS
+        PATTERN "__pycache__" EXCLUDE)
 add_test(NAME blood COMMAND ${BLOOD} test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/core)
 configure_file(skills/conspiracy-orchestration/SKILL.md support/skill/SKILL.md COPYONLY)
 configure_file(skills/conspiracy-orchestration/agents/openai.yaml support/skill/agents/openai.yaml COPYONLY)

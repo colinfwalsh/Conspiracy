@@ -11,6 +11,8 @@ priv struct Tree {
     primary: bool = false
     folder: bool = false
     attempt: str = ""
+    previous: str = ""
+    handoff: str = ""
     state: str = "idle"
     agent: str = ""
     model: str = ""
@@ -83,7 +85,7 @@ priv struct Snapshot {
 
 priv fn live_trees(h: Host, repo: str) -> Vec<Tree> needs { std.sys.Process } fails { Problem } {
     let rows = trees(repo)?
-    let format = "#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{@agent}\t#{@model}\t#{@tier}\t#{@role}\t#{@parent}\t#{@attempt}\tend"
+    let format = "#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{@agent}\t#{@model}\t#{@tier}\t#{@role}\t#{@parent}\t#{@attempt}\t#{@previous}\t#{@handoff}\tend"
     let result = call(tmux(h, ["list-panes", "-a", "-F", format]))?
     if !ok(result) {
         // The last pane can close between socket connect and list-panes.
@@ -97,7 +99,7 @@ priv fn live_trees(h: Host, repo: str) -> Vec<Tree> needs { std.sys.Process } fa
     for i in 0..rows.len() { positions.insert(rows[i].id.clone(), i) }
     for line in result.stdout.lines() {
         let parts = line.split("\t")
-        if parts.len() != 10 { continue }
+        if parts.len() != 12 { continue }
         let .Some(i) = positions.lookup(parts[0]) else { continue }
         rows[i].state = if parts[1] != "1" { "running" } else if parts[2] == "0" { "done" } else { "failed" }
         rows[i].exit = parts[2].clone()
@@ -107,6 +109,8 @@ priv fn live_trees(h: Host, repo: str) -> Vec<Tree> needs { std.sys.Process } fa
         rows[i].role = parts[6].clone()
         rows[i].parent = parts[7].clone()
         rows[i].attempt = parts[8].clone()
+        rows[i].previous = parts[9].clone()
+        rows[i].handoff = parts[10].clone()
     }
     rows
 }
