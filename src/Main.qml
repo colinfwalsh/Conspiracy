@@ -669,6 +669,7 @@ ApplicationWindow {
         readonly property var plan: backend.preview
         readonly property int count: plan.context ? plan.context.parts.length : 0
         readonly property bool split: splitJobs.visible && splitJobs.checked
+        readonly property string branchName: branchField.text.trim().replace(/\s+/g, "-")
         readonly property string draft: visible && worker ? taskField.text : ""
         onDraftChanged: { splitJobs.checked = false; backend.route(draft, win.workerChoice) }
         Connections {
@@ -678,7 +679,7 @@ ApplicationWindow {
         closePolicy: backend.busy ? Popup.NoAutoClose : Popup.CloseOnEscape
         function submit() {
             if (!submitButton.enabled) return
-            backend.create(here ? "" : branchField.text.trim(), worker ? taskField.text : "", split ? win.workerChoice : plan.agent || win.workerChoice, split)
+            backend.create(here ? "" : branchName, worker ? taskField.text : "", split ? win.workerChoice : plan.agent || win.workerChoice, split)
         }
         onAboutToShow: backend.report("")
         onOpened: { if (here) taskField.forceActiveFocus(); else branchField.forceActiveFocus() }
@@ -716,7 +717,14 @@ ApplicationWindow {
                 background: Rectangle { color: win.panel; radius: theme.radius; border.color: branchField.activeFocus ? win.focusRing : win.edge }
                 placeholderText: createBox.split ? qsTr("Branch prefix") : qsTr("New branch name")
                 enabled: !backend.busy
+                onTextEdited: { if (backend.error) backend.report("") }
                 onAccepted: createBox.worker ? taskField.forceActiveFocus() : createBox.submit()
+            }
+            Minor {
+                Layout.fillWidth: true
+                visible: !createBox.here && createBox.branchName !== branchField.text.trim()
+                text: qsTr("Git name  ·  %1").arg(createBox.branchName)
+                elide: Text.ElideMiddle
             }
             ScrollView {
                 Layout.fillWidth: true

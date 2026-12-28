@@ -460,10 +460,12 @@ private slots:
         QVERIFY(createBox);
         QTRY_VERIFY(createBox->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_A);
+        QTest::keyClick(window, Qt::Key_Space);
         QTest::keyClick(window, Qt::Key_B);
+        QCOMPARE(createBox->property("branchName").toString(), "a-b");
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE(backend.trees().size(), 2);
-        QTRY_COMPARE(backend.selected()["branch"].toString(), "ab");
+        QTRY_COMPARE(backend.selected()["branch"].toString(), "a-b");
         QTRY_VERIFY(!createBox->property("visible").toBool());
         QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
         QFile where(dir.filePath("state/where"));

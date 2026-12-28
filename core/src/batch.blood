@@ -50,22 +50,22 @@ priv fn cohort(h: Host, repo: str, jobs: Vec<Assignment>) -> str needs { std.sys
     let branches: Vec<str> = []
     let plans: Vec<Route> = []
     for job in jobs {
-        check_branch(job.branch)?
+        let name = branch_name(job.branch)?
         if job.task.trim().is_empty() { fail Problem { message: "Missing task for ${job.branch}" } }
         for branch in branches {
-            if job.branch == branch || job.branch.starts_with("$branch/") || branch.starts_with("${job.branch}/") {
-                fail Problem { message: "Conflicting branches $branch and ${job.branch}" }
+            if name == branch || name.starts_with("$branch/") || branch.starts_with("$name/") {
+                fail Problem { message: "Conflicting branches $branch and $name" }
             }
         }
-        let exists = call(["git", "-C", repo.clone(), "show-ref", "--quiet", "--verify", "refs/heads/${job.branch}"])?
-        if ok(exists) { fail Problem { message: "Branch ${job.branch} already exists" } }
-        branches.push(job.branch.clone())
+        let exists = call(["git", "-C", repo.clone(), "show-ref", "--quiet", "--verify", "refs/heads/$name"])?
+        if ok(exists) { fail Problem { message: "Branch $name already exists" } }
+        branches.push(name)
         plans.push(route(h, repo, job.task, job.agent)?)
     }
     let launched: Vec<Tree> = []
     for i in 0..jobs.len() {
         let job = jobs[i]
-        let tree = add_tree(h, repo, job.branch, base)?
+        let tree = add_tree(h, repo, branches[i], base)?
         launch(h, tree, plans[i], job.task, parent)?
         launched.push(select_tree(h, repo, tree.id)?)
     }

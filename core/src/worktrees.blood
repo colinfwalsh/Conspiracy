@@ -121,30 +121,53 @@ priv fn select_tree(h: Host, repo: str, id: str) -> Tree needs { std.sys.Process
 
 priv fn new_tree(h: Host, repo: str, branch: str) -> Tree needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
     require_git(repo)?
-    check_branch(branch)?
-    add_tree(h, repo, branch, head(repo)?)?
+    let name = branch_name(branch)?
+    add_tree(h, repo, name, head(repo)?)?
 }
 
-priv fn check_branch(branch: str) needs { std.sys.Process } fails { Problem } {
-    if branch.is_empty() || branch.starts_with("-") || branch.contains("@{") || branch == "HEAD" {
-        fail Problem { message: "Enter a valid new branch name" }
+// Keep valid names verbatim. A human-readable title can contain spaces,
+// which Git rejects silently when checking a fully qualified ref.
+priv fn branch_name(input: str) -> str needs { std.sys.Process } fails { Problem } {
+    let name = ""
+    let words = input.trim().replace("\t", " ").replace("\n", " ").replace("\r", " ")
+    for word in words.split(" ") {
+        if word.is_empty() { continue }
+        if !name.is_empty() { name.push("-") }
+        name.push(word)
     }
-    let _ = run(["git", "check-ref-format", "refs/heads/$branch"])?
+    if name.is_empty() || name.starts_with("-") || name == "HEAD" {
+        fail Problem { message: "Enter a new branch name such as feature/search. Avoid HEAD and leading hyphens." }
+    }
+    if !ok(call(["git", "check-ref-format", "refs/heads/$name"])?) {
+        fail Problem { message: "Invalid Git branch ‘$name’. Try feature/search or search-fix. Avoid special characters, repeated dots or slashes, and trailing dots or slashes." }
+    }
+    name
 }
 
 priv fn head(repo: str) -> str needs { std.sys.Process } fails { Problem } {
-    run(["git", "-C", repo.clone(), "rev-parse", "--verify", "HEAD^{commit}"])?.trim()
+    let result = call(["git", "-C", repo.clone(), "rev-parse", "--verify", "HEAD^{commit}"])?
+    if !ok(result) {
+        fail Problem { message: "A worktree needs a starting commit. Check HEAD or create the first commit in this repository." }
+    }
+    result.stdout.trim()
 }
 
 priv fn add_tree(h: Host, repo: str, branch: str, base: str) -> Tree needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
     let rows = trees(repo)?
+    if ok(call(["git", "-C", repo.clone(), "show-ref", "--quiet", "--verify", "refs/heads/$branch"])?) {
+        fail Problem { message: "Branch ‘$branch’ already exists. Choose a new branch name." }
+    }
     let group = identity(rows[0].path)
     let folder = "${h.data}/worktrees/$group"
     std.sys.Fs.make_dir_all(folder)?
     let slug = branch.replace("/", "-")
     let path = "$folder/$slug-${identity(branch)[0..8]}"
     if std.sys.Fs.exists(path)? { fail Problem { message: "Worktree directory exists at $path" } }
-    let _ = run(["git", "-C", repo.clone(), "worktree", "add", "-b", branch.clone(), "--", path, base.clone()])?
+    let result = call(["git", "-C", repo.clone(), "worktree", "add", "-b", branch.clone(), "--", path.clone(), base.clone()])?
+    if !ok(result) {
+        let detail = result.stderr.trim()
+        fail Problem { message: "Git could not create worktree ‘$branch’ at $path. $detail" }
+    }
     for tree in move trees(repo)? {
         if tree.branch == branch { return tree }
     }

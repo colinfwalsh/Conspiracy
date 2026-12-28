@@ -12,6 +12,8 @@ In a regular directory, **Ctrl+D** runs a worker directly against your files. Co
 
 At a Git worktree root, **Ctrl+D** dispatches a worker. Give it a task and a new branch name. Conspiracy branches from the selected checkout's committed HEAD and runs the worker there. Unsaved and uncommitted changes stay in the original tree. You can also dispatch into an idle existing checkout. **Ctrl+N** creates just the checkout.
 
+Type a branch name or a short title. The dialog previews how spaces turn into hyphens. For example, `feature/Search improvements` becomes `feature/Search-improvements`. Choose a new branch name and make sure the repository has a first commit.
+
 Running, finished, failed and idle sessions have distinct indicators. Hover a row for its path and state. Closing the window detaches. **Stop** terminates the selected agent and discards terminal history after confirmation. **Clear** removes an exited session. Both preserve the worktree and branch. A reboot ends tmux sessions. Git worktrees remain discoverable.
 
 ## Install from source

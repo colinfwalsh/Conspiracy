@@ -147,6 +147,23 @@ fi
         self.run_cli("start", row["id"], success=False)
         self.assertEqual(self.run_cli("stop", row["id"])["state"], "idle")
 
+    def test_worktree_names_and_errors(self):
+        row = self.run_cli("new", "  feature/Search   improvements  ")
+        self.assertEqual(row["branch"], "feature/Search-improvements")
+        self.assertIn("already exists", self.run_cli("new","feature/Search improvements",success=False))
+        for name in ("fix:parser", "test..branch", "test/", "foo//bar", "ref@{1}", "feature?"):
+            message = self.run_cli("new", name, success=False)
+            self.assertIn("Invalid Git branch", message)
+            self.assertIn("feature/search", message)
+            self.assertNotIn("code(1)", message)
+        manifest = self.base / "names.json"
+        manifest.write_text(json.dumps([{"branch":name, "task":"work"} for name in ("new job","new-job")]))
+        self.assertIn("Conflicting branches", self.run_cli("batch",manifest,success=False))
+        self.assertEqual(len(self.run_cli("list")["trees"]), 2)
+        empty = self.base / "unborn"
+        self.git("init", "-q", str(empty))
+        self.assertIn("first commit",self.run_cli("new","test",repo=empty,success=False))
+
     def test_changes_bounded(self):
         file = self.repo / "test.txt"
         file.write_text("small edit")
