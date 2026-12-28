@@ -6,7 +6,7 @@ Conspiracy is a keyboard-driven agent navigator for Omarchy. Select a folder or 
 
 ## First run
 
-Open **Conspiracy** in the Omarchy launcher or run `conspiracy open /path/to/folder`. The current directory is the default. Use **Ctrl+O** to choose another. Pick a harness and press **Enter**. Each directory gets one Conspiracy session. Returning to it reattaches to that session.
+Open **Conspiracy** in the Omarchy launcher or run `conspire open /path/to/folder`. The current directory is the default. Use **Ctrl+O** to choose another. Pick a harness and press **Enter**. Each directory gets one Conspiracy session. Returning to it reattaches to that session.
 
 In a regular directory, **Ctrl+D** runs a worker directly against your files. Conspiracy leaves the directory’s Git setup alone. This also works for a subdirectory inside a larger checkout. Stop or clear the existing session before launching another there.
 
@@ -22,9 +22,9 @@ Use Linux with [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0
 omarchy-pkg-add base-devel clang cmake qt6-base qt6-declarative qt6-wayland qt6-svg git tmux libvterm python uv
 bin/test
 cmake --install build --prefix "$HOME/.local"
-conspiracy setup-laya
-conspiracy skill install codex
-conspiracy skill install claude
+conspire setup-laya
+conspire skill install codex
+conspire skill install claude
 ```
 
 The launcher needs `~/.local/bin` on PATH. Use an installed and configured Codex, Claude Code, Antigravity, OpenCode or Pi CLI. Python 3 supports local routing. The app uses your existing Omarchy provider dispatchers. Choose the skill install target for your harness from `codex`, `claude`, `agy`, `pi` or `opencode`. The installer refuses to overwrite different skill contents. Reopen the agent after installing.
@@ -56,10 +56,10 @@ The app follows Omarchy's theme, rounding, text size and language. English, Dani
 The CPU classifier uses the [Laya classic English checkpoint](https://huggingface.co/convaiinnovations/laya). `setup-laya` creates a private Python environment with uv and verifies pinned weights. Allow about 2 GB plus download caches. The first classification starts an offline process that exits after five minutes of inactivity. Parents can launch without Laya. For workers, a missing classifier stops dispatch before any branches are created.
 
 ```sh
-conspiracy providers
-conspiracy route 'Correct a typo in README.md'
-conspiracy route 'Add tests for the parser' agy
-conspiracy route 'Review these changes' ollama
+conspire providers
+conspire route 'Correct a typo in README.md'
+conspire route 'Add tests for the parser' agy
+conspire route 'Review these changes' ollama
 ```
 
 `route` previews a decision without launching a model for the task. Check `agent`, `harness`, `model`, `tier` and `retry`. Each entry in `candidates` includes a score, percentage used (−1 when unknown), previous successes and failures, and any reason for exclusion. Model availability and sign-in depend on the harness. The preview in **Ctrl+D** runs after a short typing pause.
@@ -90,8 +90,8 @@ Check model IDs with `agy models`, `opencode models` or `pi --list-models`. Over
 Install Ollama and OpenCode. For the Qwen example, try `ollama run qwen4` once, exit the chat, then check `ollama list` and `opencode models`. Choose **Ollama · OpenCode** or pin `ollama` at the CLI. Conspiracy queries the loopback Ollama API for installed, tool-capable models and prefers `qwen4:latest`. It never pulls weights. Tags marked as cloud or remote are excluded. Use `CONSPIRACY_OLLAMA_PORT` for a loopback port other than 11434.
 
 ```sh
-conspiracy --repo "$PWD" list
-conspiracy --repo "$PWD" work "$id" 'Explain the structure of this folder' ollama
+conspire --repo "$PWD" list
+conspire --repo "$PWD" work "$id" 'Explain the structure of this folder' ollama
 ```
 
 The worker uses `opencode run --standalone --model ollama/qwen4:latest` with Ollama enabled on loopback. If a pinned local model is unavailable, dispatch fails without choosing a cloud model. OpenCode tools and extensions retain their own network permissions. For context settings see [Ollama’s OpenCode guide](https://docs.ollama.com/integrations/opencode).
@@ -119,13 +119,13 @@ The CLI emits JSON by default. Put global options before the command. Copy IDs f
 
 ```sh
 repo=$(git rev-parse --show-toplevel)
-conspiracy --repo "$repo" list
-worker=$(conspiracy --repo "$repo" spawn tests/cache 'Add cache expiry tests and run them' codex)
+conspire --repo "$repo" list
+worker=$(conspire --repo "$repo" spawn tests/cache 'Add cache expiry tests and run them' codex)
 id=$(printf '%s' "$worker" | jq -r .id)
 path=$(printf '%s' "$worker" | jq -r .path)
-conspiracy --repo "$repo" read "$id"
-conspiracy --repo "$repo" wait "$id" 120
-conspiracy --repo "$path" changes
+conspire --repo "$repo" read "$id"
+conspire --repo "$repo" wait "$id" 120
+conspire --repo "$path" changes
 ```
 
 `wait` blocks on Linux file events. A timeout leaves the session intact. Check `tree.state` and `tree.exit` in the returned report. An exited worker may have failed. `read` includes the visible screen and up to 200 earlier lines. `changes` includes Git status, untracked names and up to 256 KiB of tracked diff. Check committed changes with Git separately.
@@ -137,12 +137,12 @@ Use `start ID [AGENT]` for a parent, `work ID TASK [AGENT]` for an idle tree, `s
 For a file-scoped list of independent tasks, select the split option in **Ctrl+D** or run the following command.
 
 ```sh
-conspiracy dispatch polish $'- Document the shortcuts in README.md\n- Add layout tests in tests/test_ui.py'
+conspire dispatch polish $'- Document the shortcuts in README.md\n- Add layout tests in tests/test_ui.py'
 ```
 
 Conspiracy creates `polish-1` and `polish-2` when the tasks can run independently. The planner accepts two to eight bullet or numbered lines with distinct file paths. It keeps the request together if a line lacks a file, the tasks appear dependent, or the directory lacks worktree isolation. Check `context.parts` in `route` before dispatch. The file and dependency checks are heuristic. Use `spawn` to force a single new branch or `work` to run in place.
 
-Run `conspiracy batch jobs.json` with up to 16 independent assignments. Each new branch starts at the same commit. The returned array preserves assignment order.
+Run `conspire batch jobs.json` with up to 16 independent assignments. Each new branch starts at the same commit. The returned array preserves assignment order.
 
 ```json
 [
@@ -159,16 +159,16 @@ Conspiracy provides an opt-in stdio MCP server for [NOCA's host relay](https://g
 
 ```sh
 repo=$(git rev-parse --show-toplevel)
-noca mcp add conspiracy --execution-host host --command "$(command -v conspiracy)" \
+noca mcp add conspiracy --execution-host host --command "$(command -v conspire)" \
   --summary 'Inspect Conspiracy sessions and read recent terminal output' \
   -- --repo "$repo" mcp
 noca mcp check conspiracy
 ```
 
-The default tools are `sessions` and `read`. Read access exposes terminal content across the configured folder or worktrees. For input, choose the exact parent ID from `conspiracy list` and explicitly register it with `--control`. Replace `$id` and `$target` with the desired worktree ID and existing NOCA sandbox.
+The default tools are `sessions` and `read`. Read access exposes terminal content across the configured folder or worktrees. For input, choose the exact parent ID from `conspire list` and explicitly register it with `--control`. Replace `$id` and `$target` with the desired worktree ID and existing NOCA sandbox.
 
 ```sh
-noca mcp add conspiracy --replace --execution-host host --command "$(command -v conspiracy)" \
+noca mcp add conspiracy --replace --execution-host host --command "$(command -v conspire)" \
   --summary 'Inspect sessions and send a message to the selected Conspiracy parent' \
   -- --repo "$repo" mcp --control "$id"
 noca mcp check conspiracy
@@ -184,7 +184,7 @@ The third tool, `send`, only accepts one line for a running parent at the design
 - [Qt Quick client](src) runs the same CLI asynchronously. A single libvterm view connects to the selected tmux client through a PTY. Switching worktrees closes only that client. The dedicated tmux server uses its own configuration and socket.
 - [Laya adapter](support/classify.py) hosts the Python inference SDK locally. The private Unix socket carries classification requests. No model server is needed at desktop startup.
 - Worktrees and inference files live under `$XDG_DATA_HOME/conspiracy` (default `~/.local/share/conspiracy`). State notifications use `$XDG_STATE_HOME/conspiracy`. Preserve the worktrees when cleaning up model files.
-- Run `bin/test` for Blood tests, Git and tmux integration tests, and offscreen keyboard tests on the real window. The automated suite uses fixture agents and a fixture classifier. Run `conspiracy route` after model installation to check real inference. Set `CONSPIRACY_PROFILE=1 QT_FORCE_STDERR_LOGGING=1` when opening the app to log first-frame time.
+- Run `bin/test` for Blood tests, Git and tmux integration tests, and offscreen keyboard tests on the real window. The automated suite uses fixture agents and a fixture classifier. Run `conspire route` after model installation to check real inference. Set `CONSPIRACY_PROFILE=1 QT_FORCE_STDERR_LOGGING=1` when opening the app to log first-frame time.
 
 The current client targets Omarchy on Linux. The CLI and MCP boundaries can support future companion clients. iOS, Android and macOS apps are outside this release.
 

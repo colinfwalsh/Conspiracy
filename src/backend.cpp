@@ -74,7 +74,7 @@ void Backend::command(const QString &path, const QStringList &args,
     });
     connect(proc, &QProcess::finished, this,
             [finish](int code, auto status) { finish(status == QProcess::NormalExit && code == 0); });
-    proc->start(QCoreApplication::applicationDirPath() + "/conspiracy", QStringList{"--repo", path} + args);
+    proc->start(QCoreApplication::applicationDirPath() + "/conspire", QStringList{"--repo", path} + args);
 }
 
 void Backend::watch(const QVariantMap &snapshot) {

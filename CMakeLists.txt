@@ -25,11 +25,11 @@ find_program(BLOOD blood HINTS "$ENV{HOME}/.blood/bin" REQUIRED)
 find_library(VTERM vterm REQUIRED)
 target_link_libraries(conspiracy_core PUBLIC ${VTERM} util)
 file(GLOB blood_sources CONFIGURE_DEPENDS core/src/*.blood)
-add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/conspiracy
-  COMMAND ${BLOOD} build --release -o ${CMAKE_BINARY_DIR}/conspiracy
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/conspire
+  COMMAND ${BLOOD} build --release -o ${CMAKE_BINARY_DIR}/conspire
   DEPENDS core/package.blood ${blood_sources}
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/core VERBATIM)
-add_custom_target(orchestrator ALL DEPENDS ${CMAKE_BINARY_DIR}/conspiracy)
+add_custom_target(orchestrator ALL DEPENDS ${CMAKE_BINARY_DIR}/conspire)
 foreach(asset classify.py signals.py tmux.conf)
   configure_file(support/${asset} support/${asset} COPYONLY)
 endforeach()
@@ -53,10 +53,10 @@ install(FILES share/conspiracy.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/appl
 install(FILES share/conspiracy.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/conspiracy)
 
-install(PROGRAMS ${CMAKE_BINARY_DIR}/conspiracy DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(PROGRAMS ${CMAKE_BINARY_DIR}/conspire DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY ${CMAKE_BINARY_DIR}/support/ DESTINATION lib/conspiracy USE_SOURCE_PERMISSIONS)
 add_test(NAME blood COMMAND ${BLOOD} test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/core)
 configure_file(skills/conspiracy-orchestration/SKILL.md support/skill/SKILL.md COPYONLY)
 configure_file(skills/conspiracy-orchestration/agents/openai.yaml support/skill/agents/openai.yaml COPYONLY)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-add_test(NAME sessions COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_cli.py ${CMAKE_BINARY_DIR}/conspiracy -v)
+add_test(NAME sessions COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_cli.py ${CMAKE_BINARY_DIR}/conspire -v)

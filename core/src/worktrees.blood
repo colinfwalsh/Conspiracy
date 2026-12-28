@@ -116,7 +116,7 @@ priv fn select_tree(h: Host, repo: str, id: str) -> Tree needs { std.sys.Process
     for tree in move rows {
         if tree.id == id { return tree }
     }
-    fail Problem { message: "Unknown worktree $id. Run conspiracy list for current IDs." }
+    fail Problem { message: "Unknown worktree $id. Run conspire list for current IDs." }
 }
 
 priv fn new_tree(h: Host, repo: str, branch: str) -> Tree needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {

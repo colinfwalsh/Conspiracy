@@ -85,6 +85,14 @@ fi
             time.sleep(.04)
         self.fail(result)
 
+    def test_command_name(self):
+        self.assertEqual(CLI.name, "conspire")
+        help_text = subprocess.check_output([CLI, "--help"], env=self.env, text=True)
+        self.assertIn("Usage: conspire ", help_text)
+        self.assertIn("conspire --help", self.run_cli("unknown", success=False))
+        desktop = Path(__file__).resolve().parents[1] / "share/conspiracy.desktop"
+        self.assertIn("Exec=conspire open %f", desktop.read_text().splitlines())
+
     def test_parallel_workers(self):
         (self.repo / "local").write_text("do not touch")
         prompt = 'trivial docs $(touch injected); "quotes"\nend;'

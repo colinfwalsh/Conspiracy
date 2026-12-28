@@ -1,7 +1,7 @@
 namespace conspiracy
 
 const HELP: str = r#"Conspiracy 0.2.0
-Usage: conspiracy [--repo PATH] [--json] COMMAND
+Usage: conspire [--repo PATH] [--json] COMMAND
   open [PATH]                  Launch the navigator (default)
   list                         Show all worktrees and sessions
   new BRANCH                   Create an isolated worktree from HEAD
@@ -25,7 +25,7 @@ AGENT is auto, codex, claude, agy, pi, opencode, ollama or a profile. Commands e
 
 priv fn required(args: Vec<str>, i: u64) -> str fails { Problem } {
     if i >= args.len() || args[i].trim().is_empty() {
-        fail Problem { message: "Missing argument. See conspiracy --help" }
+        fail Problem { message: "Missing argument. See conspire --help" }
     }
     args[i].clone()
 }
@@ -78,7 +78,7 @@ priv fn execute(h: Host, repo: str, args: Vec<str>) -> str needs { std.sys.Proce
             return ""
         }
         "skill" => {
-            if required(args, 1)? != "install" { fail Problem { message: "Use conspiracy skill install" } }
+            if required(args, 1)? != "install" { fail Problem { message: "Use conspire skill install" } }
             return skill(h, args.get(2) ?? "codex")?
         }
         "changes" => return changes(repo)?
@@ -143,7 +143,7 @@ priv fn execute(h: Host, repo: str, args: Vec<str>) -> str needs { std.sys.Proce
     match cmd {
         "send" => send(h, tree, required(args, 2)?)?
         "stop" => stop(h, tree)?
-        _ => fail Problem { message: "Unknown command. See conspiracy --help" }
+        _ => fail Problem { message: "Unknown command. See conspire --help" }
     }
     std.json.encode(select_tree(h, repo, id)?)
 }

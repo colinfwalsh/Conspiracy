@@ -82,7 +82,7 @@ priv fn classify(h: Host, task: str) -> Class needs { std.sys.Fs, std.sys.Proces
     if task.len() > 48000 { fail Problem { message: "Task exceeds 48 KB" } }
     let python = "${h.data}/laya-env/bin/python"
     if !(std.sys.Fs.exists(python) ?? false) {
-        fail Problem { message: "Laya is missing. Run conspiracy setup-laya to enable worker routing." }
+        fail Problem { message: "Laya is missing. Run conspire setup-laya to enable worker routing." }
     }
     let raw = run([python, "-I", "${h.support}/classify.py", task.clone()])?.trim()
     let result = std.json.decode<Class>(raw) ?? Class { tier: raw, category: "coding" }
@@ -177,7 +177,7 @@ priv fn route(h: Host, repo: str, task: str, name: str) -> Route needs { std.sys
     if !context.parts.is_empty() && trees(repo)?[0].folder { context.parts = [] }
     let best = Route { context, tier: kind.tier.clone(), category: kind.category.clone() }
     let high: i64 = -10000
-    let failure = "No eligible provider for '$name'. Run conspiracy providers."
+    let failure = "No eligible provider for '$name'. Run conspire providers."
     for profile in profiles {
         if !pin.is_empty() && profile.name != pin { continue }
         if pin.is_empty() && !profile.automatic { continue }
