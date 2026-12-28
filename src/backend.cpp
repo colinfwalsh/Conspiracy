@@ -236,8 +236,27 @@ void Backend::terminal() {
     }
     QString program = QStandardPaths::findExecutable("omarchy-launch-terminal");
     if (program.isEmpty())
-        program = "xdg-terminal-exec";
-    if (!QProcess::startDetached(program, {"--dir=" + path}, path))
+        program = QStandardPaths::findExecutable("xdg-terminal-exec");
+    if (program.isEmpty()) {
+        report(tr("Could not launch the terminal"));
+        return;
+    }
+
+    // A detached terminal can outlive both the navigator and its launching
+    // shell. Keep its diagnostics separate and available in the user journal.
+    QProcess launcher;
+    launcher.setWorkingDirectory(path);
+    launcher.setStandardInputFile(QProcess::nullDevice());
+    const auto journal = QStandardPaths::findExecutable("systemd-cat");
+    if (!journal.isEmpty() && QFileInfo::exists("/run/systemd/journal/stdout")) {
+        launcher.setProgram(journal);
+        launcher.setArguments({"--identifier=conspiracy-terminal", "--stderr-priority=warning",
+                               "--", program, "--dir=" + path});
+    } else {
+        launcher.setProgram(program);
+        launcher.setArguments({"--dir=" + path});
+    }
+    if (!launcher.startDetached())
         report(tr("Could not launch the terminal"));
 }
 

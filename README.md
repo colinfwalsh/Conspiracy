@@ -51,6 +51,8 @@ Interactive parents use the provider's normal model and permission settings. Cod
 | F1 / Ctrl+? | Show shortcuts |
 | Ctrl+W / Ctrl+Q | Close the window |
 
+**Ctrl+T** opens an independent terminal in the selected directory. On Omarchy, inspect its diagnostics with `journalctl --user -t conspiracy-terminal`. Closing that terminal leaves the agent in its tmux session.
+
 The app follows Omarchy's theme, rounding, text size and language. English, Danish and Arabic are included. Provider output and CLI diagnostics keep their own language.
 
 ## Routing

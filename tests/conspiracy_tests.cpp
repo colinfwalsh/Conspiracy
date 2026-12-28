@@ -399,7 +399,9 @@ private slots:
         QVERIFY(QDir().mkpath(dir.filePath("data/conspiracy/laya-env/bin")));
         QVERIFY(makeTool("data/conspiracy/laya-env/bin/python", "echo standard\n"));
         QVERIFY(makeTool("codex", "if [[ $1 == exec ]]; then echo worker-ready; exit; fi\necho tty-ready\nwhile IFS= read -r line; do echo received-$line; done\n"));
-        QVERIFY(makeTool("omarchy-launch-terminal", "echo \"$PWD\" > \"$XDG_STATE_HOME/where\"\n"));
+        QVERIFY(makeTool("omarchy-launch-terminal",
+                         "[[ $1 == --dir=\"$PWD\" && /proc/self/fd/0 -ef /dev/null ]] || exit 1\n"
+                         "echo \"$PWD\" > \"$XDG_STATE_HOME/where\"\n"));
         Backend backend;
         Terminal terminal(&theme);
         backend.start(repo);
@@ -475,6 +477,9 @@ private slots:
         QTest::keyClick(window, Qt::Key_Up, Qt::AltModifier);
         QTRY_COMPARE(backend.selected()["branch"].toString(), "main");
         QTRY_VERIFY(terminal.contents().contains("received-x"));
+        QTest::keyClick(window, Qt::Key_Y);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(terminal.contents().contains("received-y"));
         QTest::keyClick(window, Qt::Key_G, Qt::ControlModifier);
         QTRY_COMPARE(backend.changes(), "No uncommitted changes");
         QTest::keyClick(window, Qt::Key_G, Qt::ControlModifier);

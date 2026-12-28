@@ -20,15 +20,13 @@
 int main(int argc, char *argv[]) {
     QElapsedTimer startup;
     startup.start();
+    // Qt's platform theme can contact the host portal during construction.
+    // Provide the desktop ID before that first D-Bus call.
+    QGuiApplication::setOrganizationName("conspiracy");
+    QGuiApplication::setApplicationName("conspiracy");
+    QGuiApplication::setDesktopFileName("conspiracy");
     QGuiApplication app(argc, argv);
-    app.setOrganizationName("conspiracy");
-    app.setApplicationName("conspiracy");
     app.setApplicationVersion("0.2.0");
-
-    // Matches the window to conspiracy.desktop, so the compositor (Wayland app_id)
-    // and the launcher pick up the installed icon. The compiled-in copy covers
-    // a run from build/, and needs qt6-svg's icon engine.
-    app.setDesktopFileName("conspiracy");
     app.setWindowIcon(QIcon::fromTheme("conspiracy", QIcon(":/conspiracy.svg")));
 
     QQuickStyle::setStyle("Material");
